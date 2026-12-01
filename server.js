@@ -355,8 +355,64 @@ app.post('/api/create-checkout-session', async (req, res) => {
         // must also be restricted to product prod_VA72rCQojj8rBW.
         discountCents = Math.round(eligibleSubtotalCents * 0.15);
         discounts = [{ promotion_code: promo.id }];
+      } else if (code === 'PAULA15' || code === 'PAULA50') {
+        const expected = code === 'PAULA15'
+          ? { id: 'sW91D4PJ', percent: 15 } : { id: 'A8OiiVt7', percent: 50 };
+        const [coupon, list] = await Promise.all([
+          stripe.coupons.retrieve(expected.id),
+          stripe.promotionCodes.list({ code, active: true, limit: 100 }),
+        ]);
+        const promo = list.data.find(p => {
+          const ref = p.promotion?.coupon ?? p.coupon;
+          return (typeof ref === 'string' ? ref : ref?.id) === expected.id;
+        });
+        if (!coupon.valid || coupon.percent_off !== expected.percent ||
+            coupon.max_redemptions !== 2 || coupon.times_redeemed >= 2 ||
+            !promo?.active || promo.code?.toUpperCase() !== code ||
+            promo.max_redemptions !== 2 || promo.times_redeemed >= 2) {
+          return bad('paula_unavailable', 'This discount is currently unavailable.');
+        }
+        // Stripe must record redemption of these limited-use coupons. An unrestricted
+        // percentage coupon cannot safely be applied to a protected holiday line.
+        if (holidayActive) {
+          return bad('limited_discount_holiday_cart', 'Please purchase holiday Slenderiiz separately to use this limited-use discount.');
+        }
+        discountCents = Math.round(subtotalCents * expected.percent / 100);
+        discounts = [{ promotion_code: promo.id }];
       } else {
-        return bad('unsupported_discount', 'This discount code is not supported.');
+        // Future general percentage offers must explicitly opt in via Stripe promotion
+        // metadata. Do not accidentally expose private, retired, or product-only codes.
+        const list = await stripe.promotionCodes.list({ code, active: true, limit: 100 });
+        const promo = list.data.find(p => p.active && p.code?.toUpperCase() === code &&
+          p.metadata?.storefront_scope === 'general_percentage');
+        if (!promo) return bad('unsupported_discount', 'This discount code is not supported.');
+        const ref = promo.promotion?.coupon ?? promo.coupon;
+        const couponId = typeof ref === 'string' ? ref : ref?.id;
+        if (!couponId) return bad('unsupported_discount', 'This discount code is not supported.');
+        const coupon = await stripe.coupons.retrieve(couponId);
+        if (!coupon.valid || !Number.isFinite(coupon.percent_off) ||
+            coupon.percent_off <= 0 || coupon.percent_off > 100 ||
+            coupon.applies_to?.products?.length || promo.customer || promo.customer_account ||
+            promo.restrictions?.first_time_transaction || promo.restrictions?.minimum_amount != null ||
+            (promo.max_redemptions != null && promo.times_redeemed >= promo.max_redemptions) ||
+            (coupon.max_redemptions != null && coupon.times_redeemed >= coupon.max_redemptions)) {
+          return bad('unsupported_discount', 'This discount code is not supported.');
+        }
+        if (holidayActive) {
+          if (promo.max_redemptions != null || coupon.max_redemptions != null) {
+            return bad('limited_discount_holiday_cart', 'Please purchase holiday Slenderiiz separately to use this limited-use discount.');
+          }
+          const eligibleItems = items.filter(i => i.priceId !== SLENDERIIZ_PRICE_ID);
+          if (!eligibleItems.length) return bad('discount_not_stackable', 'This code cannot discount the holiday price.');
+          inlineConniePercentOff = coupon.percent_off;
+          discountCents = eligibleItems.reduce((sum, i) => {
+            const unit = priceById.get(i.priceId).unit_amount;
+            return sum + (unit - Math.round(unit * (100 - coupon.percent_off) / 100)) * i.quantity;
+          }, 0);
+        } else {
+          discountCents = Math.round(subtotalCents * coupon.percent_off / 100);
+          discounts = [{ promotion_code: promo.id }];
+        }
       }
       log.discountCodeApplied = true;
     }
@@ -553,12 +609,20 @@ async function handleCheckoutCompleted(session) {
     return holidayOrder && productId === SLENDERIIZ_PRODUCT_ID ? ' (Holiday Special: $99 each)' : '';
   };
 
+  // Include component quantities on order notifications without changing payment totals.
+  const bundleLabel = item => {
+    const product = item.price?.product;
+    const id = typeof product === 'string' ? product : product?.id;
+    if (id !== 'prod_VjOZLppSaQyoCR') return '';
+    const n = item.quantity;
+    return ` (includes ${n}× Vináli, ${n}× MagniCal-D, ${n}× Optimal-V, ${n}× Optimal-M)`;
+  };
   // Build items list
   const itemsText = lineItems.map(item => {
     const name = typeof item.price?.product === 'object' ? item.price.product.name : 'Product';
     const qty = item.quantity;
     const amount = ((item.amount_total || 0) / 100).toFixed(2);
-    return `${name}${holidayItemLabel(item)} × ${qty} — ${amount}`;
+    return `${name}${holidayItemLabel(item)}${bundleLabel(item)} × ${qty} — ${amount}`;
   }).join('\n');
 
   const itemsHtml = lineItems.map(item => {
@@ -566,7 +630,7 @@ async function handleCheckoutCompleted(session) {
     const qty = item.quantity;
     const amount = ((item.amount_total || 0) / 100).toFixed(2);
     return `<tr>
-      <td style="padding:8px 12px;border-bottom:1px solid #eee;">${name}${holidayItemLabel(item)}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #eee;">${name}${holidayItemLabel(item)}${bundleLabel(item)}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:center;">${qty}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:right;">$${amount}</td>
     </tr>`;

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { validateItems, shippingOptions, isLocalDelivery, milesBetween, ALLOWED_PRICE_IDS } = require('../checkout-policy');
 const priceId = [...ALLOWED_PRICE_IDS][0];
-test('all approved price IDs are present', () => { assert.equal(ALLOWED_PRICE_IDS.size, 31); });
+test('all approved price IDs are present', () => { assert.equal(ALLOWED_PRICE_IDS.size, 32); assert.ok(ALLOWED_PRICE_IDS.has('price_1UhvlwGaIkBjCnN2ut5kYwQ2')); });
 test('valid quantities and products are accepted', () => { assert.doesNotThrow(()=>validateItems([{priceId,quantity:1},{priceId,quantity:99}])); });
 test('unrecognized prices and fractional / excessive quantities are rejected', () => {
   for(const items of [[],[{priceId:'price_fake',quantity:1}],[{priceId,quantity:0}],[{priceId,quantity:100}],[{priceId,quantity:1.5}],[{priceId,quantity:'2'}]]) {

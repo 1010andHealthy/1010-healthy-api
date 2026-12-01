@@ -48,6 +48,7 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_EXTRA_PRICE_IDS) {
   }
 }
 ALLOWED_PRICE_IDS.add(SLENDERIIZ_PRICE_ID);
+ALLOWED_PRICE_IDS.add('price_1UhvlwGaIkBjCnN2ut5kYwQ2'); // Daily Antioxidant Pack
 function validateItems(items) {
  if (!Array.isArray(items) || !items.length || items.length > 99) throw new Error('invalid_items');
  for (const item of items) {
