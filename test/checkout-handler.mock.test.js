@@ -7,7 +7,9 @@ const policy = require('../checkout-policy');
 
 const ids = [...policy.ALLOWED_PRICE_IDS].filter(id => id !== policy.SLENDERIIZ_PRICE_ID);
 ids.splice(3, 0, policy.SLENDERIIZ_PRICE_ID); // Keep existing pricing-fixture positions; $150 Slenderiiz at index 3.
+const bundleId = 'price_1UhvlwGaIkBjCnN2ut5kYwQ2';
 const priceCents = new Map([
+  [bundleId, 21900],
   [ids[0], 12500], [ids[1], 12501], [ids[2], 14000],
   [ids[3], 15000], [ids[4], 10000], ['price_1U9pFPGaIkBjCnN2doJXxoX9', 6000],
   ['price_1U9pFQGaIkBjCnN2nD8BYKvB', 6500],
@@ -33,7 +35,7 @@ function harness({ geocoding = 'local', couponValid = true, babyCouponValid = tr
       id, currency: 'usd', active: true, type: 'one_time', unit_amount: priceCents.get(id) ?? 10000,
       product: id === policy.SLENDERIIZ_PRICE_ID ? policy.SLENDERIIZ_PRODUCT_ID : 'prod_mock_' + id
     }) },
-    coupons: { retrieve: async id => id === 'BABYGIRL37' ? ({
+    coupons: { retrieve: async id => id === 'sW91D4PJ' || id === 'A8OiiVt7' ? ({id, valid:true, percent_off:id === 'sW91D4PJ' ? 15 : 50, max_redemptions:2, times_redeemed:0}) : id === 'PBC10_2026_2027' ? ({id,valid:true,percent_off:10,duration:'once'}) : id === 'BABYGIRL37' ? ({
       id, valid: babyCouponValid, percent_off: 37, duration: 'once',
       max_redemptions: 1, times_redeemed: babyTimesRedeemed
     }) : id === policy.HOLIDAY_COUPON_ID ? ({
@@ -54,7 +56,7 @@ function harness({ geocoding = 'local', couponValid = true, babyCouponValid = tr
       id, valid: couponValid, percent_off: 15, duration: 'once'
     }) },
     promotionCodes: {
-      list: async ({code}={}) => ({ data: code === 'CONNIE15' ? [{
+      list: async ({code}={}) => ({ data: code === 'PAULA15' || code === 'PAULA50' ? [{id:'promo_'+code, code,active:true,max_redemptions:2,times_redeemed:0,promotion:{coupon:code === 'PAULA15' ? 'sW91D4PJ' : 'A8OiiVt7'}}] : code === 'CONNIE15' ? [{
         id:'promo_connie15_mock', code:'CONNIE15', active:conniePromoActive,
         promotion:{type:'coupon',coupon:'CONNIE15_NONSLENDERIIZ_2026'},
         max_redemptions:null, expires_at:1798779599, times_redeemed:0
@@ -67,7 +69,7 @@ function harness({ geocoding = 'local', couponValid = true, babyCouponValid = tr
         promotion:{type:'coupon',coupon:'SWIM15_MAX2_20261025'},
         max_redemptions:null, expires_at:1792987199, times_redeemed:0
       }] }),
-      retrieve: async id => ({
+      retrieve: async id => id === 'promo_1UfiBiGaIkBjCnN20zKeFApq' ? ({id,code:'PBC10',active:true,promotion:{coupon:'PBC10_2026_2027'}}) : ({
         id, code:'BABYGIRL37', active:babyPromoActive,
         max_redemptions:1, times_redeemed:babyTimesRedeemed
       })
@@ -187,7 +189,7 @@ test('SUBARU15 15% discount changes $150 -> $127.50, free shipping',async()=>{
   assert.equal(r.statusCode,200);assert.equal(cents(r),0);
 });
 test('all other entered discounts are rejected without a Checkout Session',async()=>{
-  for (const code of ['SUBARU20','WELCOME10','LOCALPICKUP','PAULA15']) {
+  for (const code of ['SUBARU20','WELCOME10','LOCALPICKUP']) {
     const h=harness();
     const r=await h.submit(ship(ids[0],code));
     assert.equal(r.statusCode,400,code);
@@ -654,5 +656,27 @@ test('CONNIE30 date boundaries and Stripe offer validation are enforced',async()
     assert.equal(r.statusCode,400);
     assert.match(r.response.error,/unavailable/i);
     assert.equal(h.sessions.length,0);
+  }
+});
+
+test('bundle accepts existing general codes and correct shipping',async()=>{
+  for(const [code,discount,shipping] of [[undefined,0,0],['subaru15',3285,0],['PBC10',2190,0],['CONNIE30',6570,0],['paula15',3285,0],['PAULA50',10950,895]]){
+    const r=await harness({nowISO:'2026-12-01T12:00:00-05:00'}).submit(ship(bundleId,code));
+    assert.equal(r.statusCode,200,code);
+    assert.equal(Number(r.session.metadata.nonholiday_discount_cents),discount);
+    assert.equal(cents(r),shipping);
+  }
+});
+test('bundle mixed holiday cart protects Slenderiiz and rejects limited codes safely',async()=>{
+  for(const [code,amount] of [['SUBARU15',18615],['PBC10',19710],['CONNIE30',15330]]){
+    const r=await harness({nowISO:'2026-12-01T12:00:00-05:00'}).submit({items:[{priceId:slender,quantity:1},{priceId:bundleId,quantity:1}],fulfillment:'ship',discountCode:code});
+    assert.equal(r.statusCode,200,code);
+    assert.equal(r.session.line_items[0].price_data.unit_amount,9900);
+    assert.equal(r.session.line_items[1].price_data.unit_amount,amount);
+    assert.equal(cents(r),0);
+  }
+  for(const code of ['PAULA15','PAULA50']){
+    const r=await harness({nowISO:'2026-12-01T12:00:00-05:00'}).submit({items:[{priceId:slender,quantity:1},{priceId:bundleId,quantity:1}],fulfillment:'ship',discountCode:code});
+    assert.equal(r.statusCode,400);
   }
 });
