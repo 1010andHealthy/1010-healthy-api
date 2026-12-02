@@ -769,3 +769,25 @@ test('CRM failure retries before emails; missing credentials preserve existing e
   assert.equal(h2.crmWrites.length,0);assert.equal(h2.emailSends.length,2);
   assert.match(h2.emailSends[0].html,/1 box \(30 sachets\)/);
 });
+
+const decemberUTM={utm_source:'wellness_letter',utm_medium:'qr_code',utm_campaign:'december_2026',utm_content:'tahitian_noni_feature'};
+test('December Wellness Letter campaign survives mixed-cart discount checkout',async()=>{
+ const h=harness({nowISO:'2026-12-02T12:00:00-05:00',priceOverrides:{'price_1UiEnWGaIkBjCnN2aBbbSanB':10000,'price_1U9pFPGaIkBjCnN2xWaDfZG8':5500}});
+ const r=await h.submit({items:[{priceId:'price_1UiEnWGaIkBjCnN2aBbbSanB',quantity:1},{priceId:'price_1U9pFPGaIkBjCnN2xWaDfZG8',quantity:1}],fulfillment:'ship',discountCode:'CONNIE30',metadata:{...decemberUTM,source:'untrusted',utm_term:{nested:true},unknown:'ignored'}});
+ assert.equal(r.statusCode,200);
+ for(const [k,v] of Object.entries(decemberUTM)){assert.equal(r.session.metadata[k],v);assert.equal(r.session.payment_intent_data.metadata[k],v);}
+ assert.equal(r.session.metadata.source,'1010andhealthy.com');assert.equal(r.session.metadata.promo_code,'CONNIE30');assert.equal(r.session.metadata.utm_term,undefined);assert.equal(r.session.metadata.unknown,undefined);
+ assert.equal(r.session.shipping_options[0].shipping_rate_data.fixed_amount.amount,895);
+});
+test('bad attribution fields are ignored, never block checkout',async()=>{
+ const r=await harness().submit({...ship(ids[0]),metadata:{utm_source:'x'.repeat(121),utm_medium:['qr_code'],utm_campaign:'person@example.com',utm_content:'ok_value'}});
+ assert.equal(r.statusCode,200);assert.equal(r.session.metadata.utm_source,undefined);assert.equal(r.session.metadata.utm_medium,undefined);assert.equal(r.session.metadata.utm_campaign,undefined);assert.equal(r.session.metadata.utm_content,'ok_value');
+});
+test('paid campaign checkout carries UTMs into CRM and keeps product SKU',async()=>{
+ const order=mockNoniOrder({discounted:true,mixed:true});
+ order.metadata={...order.metadata,...decemberUTM};
+ const h=harness({paidSession:order});
+ assert.equal((await h.webhook(order)).statusCode,200);
+ for(const [k,v] of Object.entries(decemberUTM))assert.equal(h.crmWrites[0].p_utm[k],v);
+ assert.equal(h.crmWrites[0].p_line_items[0].sku,'NONI-ORIGINAL-SACHETS-30');
+});
