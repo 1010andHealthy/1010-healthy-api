@@ -33,7 +33,7 @@ app.use(express.json());
 
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
 });
 
 app.get('/', (req, res) => {
@@ -537,7 +537,7 @@ async function handleWebhook(req, res) {
     switch (event.type) {
       case 'checkout.session.completed': {
         const session = event.data.object;
-        await handleCheckoutCompleted(session);
+        await handleCheckoutCompleted(session, event.created);
         break;
       }
       case 'checkout.session.expired': {
@@ -566,14 +566,91 @@ async function handleWebhook(req, res) {
         console.log(`Unhandled event type: ${event.type}`);
     }
   } catch (handlerErr) {
-    console.error(`Error handling event ${event.type}:`, handlerErr);
+    console.error(`Error handling event ${event.type}:`, handlerErr.message);
+    return res.status(500).json({ error: 'Order processing failed; Stripe may retry.' });
   }
 
   res.json({ received: true });
 }
 
 // ─── CHECKOUT COMPLETED ───────────────────────────────────────────────────────
-async function handleCheckoutCompleted(session) {
+const NONI_SACHET_PRODUCT_ID = 'prod_VjiDgZQH9JtmNJ';
+const NONI_BOTTLE_PRODUCT_ID = 'prod_VA75dBqIeFy13i';
+function orderProductId(item) {
+  const product = item.price?.product;
+  return typeof product === 'string' ? product : product?.id;
+}
+function orderLineSnapshot(item) {
+  const id = orderProductId(item);
+  const product = typeof item.price?.product === 'object' ? item.price.product : null;
+  const sachets = id === NONI_SACHET_PRODUCT_ID;
+  const bottle = id === NONI_BOTTLE_PRODUCT_ID;
+  const quantity = item.quantity;
+  const retail = sachets ? 10000 : bottle ? 5500 : null;
+  return {
+    stripe_line_item_id: item.id || null, stripe_product_id: id || null,
+    stripe_price_id: item.price?.id || null,
+    product_name: product?.name || item.description || 'Product',
+    sku: sachets ? 'NONI-ORIGINAL-SACHETS-30' : product?.metadata?.sku || null,
+    package: sachets ? 'Box of 30 × 2 fl oz sachets' : bottle ? 'Bottle' : null,
+    quantity, quantity_unit: sachets ? 'box' : bottle ? 'bottle' : 'unit',
+    units_per_package: sachets ? 30 : null, total_sachets: sachets ? quantity * 30 : null,
+    retail_unit_cents: retail,
+    stripe_unit_amount_cents: item.price?.unit_amount ?? null,
+    amount_subtotal_cents: item.amount_subtotal ?? null,
+    amount_discount_cents: item.amount_discount ?? null,
+    amount_tax_cents: item.amount_tax ?? null,
+    amount_total_cents: item.amount_total ?? null,
+    effective_discount_cents: retail !== null && Number.isInteger(item.amount_total) && Number.isInteger(item.amount_tax)
+      ? retail * quantity - (item.amount_total - item.amount_tax) : null,
+    currency: item.currency || item.price?.currency || 'usd',
+  };
+}
+function orderSachetLabel(item) {
+  if (orderProductId(item) !== NONI_SACHET_PRODUCT_ID) return '';
+  return ' — Box of 30 × 2 fl oz sachets · SKU NONI-ORIGINAL-SACHETS-30';
+}
+function orderQuantityLabel(item) {
+  const n = item.quantity;
+  return orderProductId(item) === NONI_SACHET_PRODUCT_ID
+    ? n + (n === 1 ? ' box' : ' boxes') + ' (' + n * 30 + ' sachets)' : String(n);
+}
+async function recordPaidPurchase(fullSession, session, lineItems, paidAt, shipping, attribution) {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    console.error(JSON.stringify({event:'crm_purchase_not_configured',sessionId:session.id}));
+    return; // Do not suppress existing fulfillment emails if CRM credentials are absent.
+  }
+  const metadata = {...session.metadata,...fullSession.metadata};
+  const details = fullSession.customer_details || session.customer_details || {};
+  const [firstName = '', ...lastParts] = (details.name || '').trim().split(/\s+/);
+  const customer = fullSession.customer || session.customer;
+  const utm = {};
+  for (const field of ['source','utm_source','utm_medium','utm_campaign','utm_content','utm_term','discount_code_entered','promo_code','partner_group','partner_code','holiday_offer','holiday_savings_cents','nonholiday_discount_cents']) {
+    if (typeof metadata[field] === 'string' && metadata[field]) utm[field] = metadata[field];
+  }
+  const payload = {
+    p_session_id: session.id, p_email: details.email || session.customer_email || '',
+    p_first_name: metadata.customer_first_name || firstName,
+    p_last_name: metadata.customer_last_name || lastParts.join(' '),
+    p_phone: metadata.customer_phone || details.phone || '',
+    p_shipping: metadata.fulfillment_type === 'local_delivery' ? {fulfillment_type:'local_delivery',address:metadata.delivery_address || ''} : shipping || null,
+    p_utm: {...utm,...attribution},
+    p_purchased_at: new Date((paidAt || fullSession.created || session.created) * 1000).toISOString(),
+    p_amount: fullSession.amount_total ?? session.amount_total,
+    p_currency: fullSession.currency || session.currency || 'usd',
+    p_customer_id: typeof customer === 'string' ? customer : customer?.id || null,
+    p_line_items: lineItems.map(orderLineSnapshot),
+  };
+  const result = await fetch(url.replace(/\/$/,'') + '/rest/v1/rpc/record_stripe_paid_purchase', {
+    method:'POST', headers:{apikey:key,...(key.startsWith('sb_secret_') ? {} : {Authorization:'Bearer '+key}),'Content-Type':'application/json'},
+    body:JSON.stringify(payload), signal:AbortSignal.timeout(10000),
+  });
+  if (!result.ok) throw new Error('CRM purchase write failed: HTTP ' + result.status);
+  console.info(JSON.stringify({event:'crm_purchase_recorded',sessionId:session.id}));
+}
+async function handleCheckoutCompleted(session, paidAt) {
   console.log('=== NEW ORDER ===');
   console.log('Session:', session.id);
   console.log('Customer:', session.customer_details?.email);
@@ -588,7 +665,12 @@ async function handleCheckoutCompleted(session) {
     expand: ['line_items', 'line_items.data.price.product'],
   });
 
-  const lineItems = fullSession.line_items?.data || [];
+  let lineItems = fullSession.line_items?.data || [];
+  if (fullSession.line_items?.has_more || !lineItems.length) {
+    lineItems = [];
+    for await (const item of stripe.checkout.sessions.listLineItems(session.id, {limit:100,expand:['data.price.product']})) lineItems.push(item);
+  }
+  if (!lineItems.length) throw new Error('Paid checkout has no line items');
   const customerName = session.customer_details?.name || 'Customer';
   const customerEmail = session.customer_details?.email || '';
   const fulfillment = session.metadata?.fulfillment_type || 'ship';
@@ -602,6 +684,7 @@ async function handleCheckoutCompleted(session) {
     partner_code: fullSession.metadata?.partner_code || session.metadata?.partner_code || '',
   };
   console.info(JSON.stringify({ event: 'paid_order_attribution', sessionId: session.id, ...attribution }));
+  await recordPaidPurchase(fullSession, session, lineItems, paidAt, shipping, attribution);
   const holidayOrder = (fullSession.metadata?.holiday_offer || session.metadata?.holiday_offer) === HOLIDAY_COUPON_ID;
   const holidayItemLabel = item => {
     const product = item.price?.product;
@@ -620,17 +703,17 @@ async function handleCheckoutCompleted(session) {
   // Build items list
   const itemsText = lineItems.map(item => {
     const name = typeof item.price?.product === 'object' ? item.price.product.name : 'Product';
-    const qty = item.quantity;
+    const qty = orderQuantityLabel(item);
     const amount = ((item.amount_total || 0) / 100).toFixed(2);
-    return `${name}${holidayItemLabel(item)}${bundleLabel(item)} × ${qty} — ${amount}`;
+    return `${name}${holidayItemLabel(item)}${bundleLabel(item)}${orderSachetLabel(item)} × ${qty} — ${amount}`;
   }).join('\n');
 
   const itemsHtml = lineItems.map(item => {
     const name = typeof item.price?.product === 'object' ? item.price.product.name : 'Product';
-    const qty = item.quantity;
+    const qty = orderQuantityLabel(item);
     const amount = ((item.amount_total || 0) / 100).toFixed(2);
     return `<tr>
-      <td style="padding:8px 12px;border-bottom:1px solid #eee;">${name}${holidayItemLabel(item)}${bundleLabel(item)}</td>
+      <td style="padding:8px 12px;border-bottom:1px solid #eee;">${name}${holidayItemLabel(item)}${bundleLabel(item)}${orderSachetLabel(item)}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:center;">${qty}</td>
       <td style="padding:8px 12px;border-bottom:1px solid #eee;text-align:right;">$${amount}</td>
     </tr>`;
