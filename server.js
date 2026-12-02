@@ -33,7 +33,7 @@ app.use(express.json());
 
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', attribution_revision: 'wellness-letter-utm-v1', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
 });
 
 app.get('/', (req, res) => {
@@ -105,6 +105,18 @@ async function verifyLocalDeliveryAddress(address) {
   });
 }
 
+// Client-supplied attribution is reporting data only, never price or discount authority.
+function checkoutCampaignMetadata(metadata) {
+  const result = {};
+  for (const field of ['utm_source','utm_medium','utm_campaign','utm_content','utm_term']) {
+    const value = metadata?.[field];
+    if (typeof value === 'string') {
+      const clean = value.trim();
+      if (clean && clean.length <= 120 && /^[a-zA-Z0-9][a-zA-Z0-9_. -]*$/.test(clean)) result[field] = clean;
+    }
+  }
+  return result;
+}
 app.post('/api/create-checkout-session', async (req, res) => {
   const requestId = require('crypto').randomUUID();
   const log = { requestId, event: 'checkout_create', taxEnabled: process.env.TAX_ENABLED === 'true' };
@@ -416,6 +428,7 @@ app.post('/api/create-checkout-session', async (req, res) => {
       }
       log.discountCodeApplied = true;
     }
+    const campaignMetadata = checkoutCampaignMetadata(metadata);
     const qualifyingCents = Math.max(0, subtotalCents - discountCents - holidaySavingsCents);
     log.subtotalCents = subtotalCents;
     log.discountCents = discountCents + holidaySavingsCents;
@@ -457,6 +470,7 @@ app.post('/api/create-checkout-session', async (req, res) => {
         customer_phone: metadata?.phone || '',
         order_notes: metadata?.notes || '',
         source: '1010andhealthy.com',
+        ...campaignMetadata,
         holiday_offer: holidayActive ? HOLIDAY_COUPON_ID : '',
         holiday_label: holidayActive ? 'Slenderiiz Holiday Special Nov-Dec 2026' : '',
         holiday_units: String(holidayUnits),
@@ -470,6 +484,7 @@ app.post('/api/create-checkout-session', async (req, res) => {
       // Keep attribution on the payment as well as the Checkout Session so
       // downstream Stripe order/CRM integrations can read it after payment.
       payment_intent_data: { metadata: {
+        ...campaignMetadata,
         promo_code: normalizedCode.slice(0, 40),
         partner_group: partnerGroup,
         partner_code: partnerCode,
