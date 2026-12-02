@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { validateItems, shippingOptions, isLocalDelivery, milesBetween, ALLOWED_PRICE_IDS } = require('../checkout-policy');
 const priceId = [...ALLOWED_PRICE_IDS][0];
-test('all approved price IDs are present', () => { assert.equal(ALLOWED_PRICE_IDS.size, 32); assert.ok(ALLOWED_PRICE_IDS.has('price_1UhvlwGaIkBjCnN2ut5kYwQ2')); });
+test('all approved price IDs are present', () => { assert.equal(ALLOWED_PRICE_IDS.size, 33); assert.ok(ALLOWED_PRICE_IDS.has('price_1UhvlwGaIkBjCnN2ut5kYwQ2')); });
 test('valid quantities and products are accepted', () => { assert.doesNotThrow(()=>validateItems([{priceId,quantity:1},{priceId,quantity:99}])); });
 test('unrecognized prices and fractional / excessive quantities are rejected', () => {
   for(const items of [[],[{priceId:'price_fake',quantity:1}],[{priceId,quantity:0}],[{priceId,quantity:100}],[{priceId,quantity:1.5}],[{priceId,quantity:'2'}]]) {
@@ -65,4 +65,14 @@ test('inline discounted prices are cents-precise and retain original Stripe prod
   assert.deepEqual(discountedLine({product:SLENDERIIZ_PRODUCT_ID},9900,2),{
     price_data:{currency:'usd',product:SLENDERIIZ_PRODUCT_ID,unit_amount:9900},quantity:2,
   });
+});
+
+test('Noni bottle and sachet box are distinct approved products with normal shipping', () => {
+  const bottle = 'price_1U9pFPGaIkBjCnN2xWaDfZG8';
+  const sachets = 'price_1UiEnWGaIkBjCnN2aBbbSanB';
+  assert.doesNotThrow(() => validateItems([{priceId: bottle, quantity: 1}, {priceId: sachets, quantity: 1}]));
+  for (const [amount, shipping] of [[5500,895],[10000,895],[20000,0],[15500,0],[13175,0],[10850,895]]) {
+    assert.equal(shippingOptions(amount,'ship')[0].shipping_rate_data.fixed_amount.amount,shipping);
+  }
+  assert.equal(shippingOptions(10000,'local_delivery')[0].shipping_rate_data.fixed_amount.amount,0);
 });
