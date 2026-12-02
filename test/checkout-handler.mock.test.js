@@ -18,7 +18,7 @@ const priceCents = new Map([
   ['price_1U9pFSGaIkBjCnN2shv1Ilzv', 8000]
 ]);
 
-function harness({ geocoding = 'local', couponValid = true, babyCouponValid = true, babyPromoActive = true, babyTimesRedeemed = 0, swimCouponValid = true, swimPromoActive = true, holidayCouponValid = true, connieCouponValid = true, conniePromoActive = true, connie30CouponValid = true, connie30PromoActive = true, nowISO = '2026-10-20T12:00:00-04:00' } = {}) {
+function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true, babyCouponValid = true, babyPromoActive = true, babyTimesRedeemed = 0, swimCouponValid = true, swimPromoActive = true, holidayCouponValid = true, connieCouponValid = true, conniePromoActive = true, connie30CouponValid = true, connie30PromoActive = true, nowISO = '2026-10-20T12:00:00-04:00' } = {}) {
   const routes = new Map();
   const app = {
     use() {},
@@ -32,7 +32,7 @@ function harness({ geocoding = 'local', couponValid = true, babyCouponValid = tr
   const sessions = [];
   const stripe = {
     prices: { retrieve: async id => ({
-      id, currency: 'usd', active: true, type: 'one_time', unit_amount: priceCents.get(id) ?? 10000,
+      id, currency: 'usd', active: true, type: 'one_time', unit_amount: priceOverrides[id] ?? priceCents.get(id) ?? 10000,
       product: id === policy.SLENDERIIZ_PRICE_ID ? policy.SLENDERIIZ_PRODUCT_ID : 'prod_mock_' + id
     }) },
     coupons: { retrieve: async id => id === 'sW91D4PJ' || id === 'A8OiiVt7' ? ({id, valid:true, percent_off:id === 'sW91D4PJ' ? 15 : 50, max_redemptions:2, times_redeemed:0}) : id === 'PBC10_2026_2027' ? ({id,valid:true,percent_off:10,duration:'once'}) : id === 'BABYGIRL37' ? ({
@@ -679,4 +679,31 @@ test('bundle mixed holiday cart protects Slenderiiz and rejects limited codes sa
     const r=await harness({nowISO:'2026-12-01T12:00:00-05:00'}).submit({items:[{priceId:slender,quantity:1},{priceId:bundleId,quantity:1}],fulfillment:'ship',discountCode:code});
     assert.equal(r.statusCode,400);
   }
+});
+
+
+test('Noni sachets use existing checkout policies and correct discount totals',async()=>{
+  const sachet='price_1UiEnWGaIkBjCnN2aBbbSanB';
+  const bottle='price_1U9pFPGaIkBjCnN2xWaDfZG8';
+  const h=()=>harness({nowISO:'2026-12-02T10:00:00-05:00',priceOverrides:{[bottle]:5500,[sachet]:10000}});
+  for(const [code,discount] of [[undefined,0],['subaru15',1500],['PBC10',1000],['CONNIE30',3000],['PAULA15',1500],['PAULA50',5000]]){
+    const r=await h().submit(ship(sachet,code));
+    assert.equal(r.statusCode,200,code);
+    assert.equal(Number(r.session.metadata.nonholiday_discount_cents),discount);
+    assert.equal(cents(r),895);
+  }
+  for(const [code,discount,shipping] of [[undefined,0,0],['SUBARU15',2325,0],['PBC10',1550,0],['CONNIE30',4650,895]]){
+    const r=await h().submit({items:[{priceId:bottle,quantity:1},{priceId:sachet,quantity:1}],fulfillment:'ship',discountCode:code});
+    assert.equal(r.statusCode,200,code);
+    assert.equal(Number(r.session.metadata.nonholiday_discount_cents),discount);
+    assert.equal(cents(r),shipping);
+  }
+  const two=await h().submit({items:[{priceId:sachet,quantity:2}],fulfillment:'ship'});
+  assert.equal(two.statusCode,200); assert.equal(cents(two),0);
+  assert.equal(two.session.line_items[0].quantity,2);
+  const localResult=await h().submit({...local(),items:[{priceId:sachet,quantity:1}]});
+  assert.equal(localResult.statusCode,200); assert.equal(cents(localResult),0);
+  const holidayResult=await h().submit({items:[{priceId:slender,quantity:1},{priceId:sachet,quantity:1}],fulfillment:'ship',discountCode:'PBC10'});
+  assert.equal(holidayResult.statusCode,200); assert.equal(holidayResult.session.line_items[0].price_data.unit_amount,9900);
+  assert.equal(holidayResult.session.line_items[1].price_data.unit_amount,9000); assert.equal(cents(holidayResult),0);
 });
