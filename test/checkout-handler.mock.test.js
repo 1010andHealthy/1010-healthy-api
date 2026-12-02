@@ -18,7 +18,7 @@ const priceCents = new Map([
   ['price_1U9pFSGaIkBjCnN2shv1Ilzv', 8000]
 ]);
 
-function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true, babyCouponValid = true, babyPromoActive = true, babyTimesRedeemed = 0, swimCouponValid = true, swimPromoActive = true, holidayCouponValid = true, connieCouponValid = true, conniePromoActive = true, connie30CouponValid = true, connie30PromoActive = true, nowISO = '2026-10-20T12:00:00-04:00' } = {}) {
+function harness({ paidSession = null, crmStatus = 204, crmConfigured = true, priceOverrides = {}, geocoding = 'local', couponValid = true, babyCouponValid = true, babyPromoActive = true, babyTimesRedeemed = 0, swimCouponValid = true, swimPromoActive = true, holidayCouponValid = true, connieCouponValid = true, conniePromoActive = true, connie30CouponValid = true, connie30PromoActive = true, nowISO = '2026-10-20T12:00:00-04:00' } = {}) {
   const routes = new Map();
   const app = {
     use() {},
@@ -30,6 +30,7 @@ function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true,
   express.raw = () => (_req,_res,next) => next?.();
   express.json = () => (_req,_res,next) => next?.();
   const sessions = [];
+  const emailSends = [], crmWrites = [];
   const stripe = {
     prices: { retrieve: async id => ({
       id, currency: 'usd', active: true, type: 'one_time', unit_amount: priceOverrides[id] ?? priceCents.get(id) ?? 10000,
@@ -75,12 +76,13 @@ function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true,
       })
     },
     checkout: { sessions: {
+      retrieve: async () => paidSession,
       create: async params => {
         sessions.push(params);
         return { id: 'cs_mock_unpaid', client_secret: 'cs_mock_secret' };
       }
     } },
-    webhooks: { constructEvent() { throw Error('not used'); } }
+    webhooks: { constructEvent(body) { if (!paidSession) throw Error('not used'); return body; } }
   };
   const logger = {log(){}, info(){}, warn(){}, error(){}};
   const components = (kind) => [
@@ -90,7 +92,11 @@ function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true,
     { long_name: 'Indiana', short_name: 'IN', types: ['administrative_area_level_1'] },
     { long_name: 'United States', short_name: 'US', types: ['country'] },
   ];
-  async function fakeFetch(url) {
+  async function fakeFetch(url, options) {
+    if (url.includes('/rest/v1/rpc/record_stripe_paid_purchase')) {
+      crmWrites.push(JSON.parse(options.body));
+      return {ok: crmStatus < 400, status:crmStatus};
+    }
     const query = new URL(url).searchParams.get('address');
     const kind = geocoding === 'dynamic'
       ? (query.includes('Indianapolis') ? 'outside' : query.includes('NoResult') ? 'missing' : 'local')
@@ -112,7 +118,7 @@ function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true,
     if (name === 'express') return express;
     if (name === 'cors') return () => (_req,_res,next)=>next?.();
     if (name === 'stripe') return () => stripe;
-    if (name === 'resend') return { Resend: class {} };
+    if (name === 'resend') return { Resend: class { constructor(){ this.emails={send:async data=>{emailSends.push(data); return {data:{id:'mock'}};}}; } } };
     if (name === './checkout-policy') return policy;
     if (name === './checkout-session-utils') return require('../checkout-session-utils');
     if (name === 'crypto') return {randomUUID: () => 'mock-request-id'};
@@ -123,11 +129,18 @@ function harness({ priceOverrides = {}, geocoding = 'local', couponValid = true,
     require:customRequire, process:{env:{
       STRIPE_SECRET_KEY:'sk_mock', CLIENT_URL:'https://www.1010andhealthy.com',
       GOOGLE_MAPS_GEOCODING_API_KEY:'google_mock_key',
+      ...(paidSession ? {STRIPE_WEBHOOK_SECRET:'whsec_mock',RESEND_API_KEY:'resend_mock',...(crmConfigured ? {SUPABASE_URL:'https://mock.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'mock_key'} : {})} : {}),
     }}, console:logger, URLSearchParams, AbortSignal, fetch:fakeFetch,
     Date: nowISO === null ? Date : class extends Date { static now() { return Date.parse(nowISO); } },
   }, {filename:'server.js'});
   return {
-    sessions,
+    sessions, emailSends, crmWrites,
+    async webhook(session, type='checkout.session.completed') {
+      let statusCode=200, response;
+      const res={status(code){statusCode=code;return this;},json(value){response=value;return this;}};
+      await routes.get('/api/stripe/webhook')({headers:{'stripe-signature':'mock'},body:{type,created:1796220000,data:{object:session}}},res);
+      return {statusCode,response};
+    },
     async status() {
       let statusCode = 200;
       let response;
@@ -706,4 +719,53 @@ test('Noni sachets use existing checkout policies and correct discount totals',a
   const holidayResult=await h().submit({items:[{priceId:slender,quantity:1},{priceId:sachet,quantity:1}],fulfillment:'ship',discountCode:'PBC10'});
   assert.equal(holidayResult.statusCode,200); assert.equal(holidayResult.session.line_items[0].price_data.unit_amount,9900);
   assert.equal(holidayResult.session.line_items[1].price_data.unit_amount,9000); assert.equal(cents(holidayResult),0);
+});
+
+const noniSachetProduct={id:'prod_VjiDgZQH9JtmNJ',name:'Tahitian Noni Original – 30 Sachets',metadata:{sku:'NONI-ORIGINAL-SACHETS-30'}};
+const noniBottleProduct={id:'prod_VA75dBqIeFy13i',name:'Tahitian Noni Original',metadata:{}};
+function mockNoniOrder({discounted=false, quantity=2, mixed=false, paid=true}={}) {
+  const unit=discounted?7000:10000;
+  const data=[{id:'li_sachet',price:{id:discounted?'price_ephemeral_mock':'price_1UiEnWGaIkBjCnN2aBbbSanB',product:noniSachetProduct,unit_amount:unit,currency:'usd'},quantity,amount_subtotal:unit*quantity,amount_discount:0,amount_tax:0,amount_total:unit*quantity,currency:'usd'}];
+  if(mixed) data.push({id:'li_bottle',price:{id:'price_bottle_mock',product:noniBottleProduct,unit_amount:3850,currency:'usd'},quantity:1,amount_subtotal:3850,amount_discount:0,amount_tax:0,amount_total:3850,currency:'usd'});
+  return {id:'cs_mock_noni',created:1796220000,payment_status:paid?'paid':'unpaid',customer_details:{name:'Mock Buyer',email:'mock@example.invalid'},metadata:{fulfillment_type:'ship',source:'1010andhealthy.com',promo_code:discounted?'CONNIE30':'',nonholiday_discount_cents:discounted?String(3000*quantity+(mixed?1650:0)):'0'},amount_total:data.reduce((a,b)=>a+b.amount_total,0)+895,currency:'usd',line_items:{data,has_more:false}};
+}
+test('paid Noni sachet orders identify SKU and box quantity in both emails and CRM',async()=>{
+  for(const discounted of [false,true]){
+    const order=mockNoniOrder({discounted,mixed:discounted});
+    const h=harness({paidSession:order});
+    const r=await h.webhook(order);
+    assert.equal(r.statusCode,200);
+    assert.equal(h.emailSends.length,2);
+    for(const email of h.emailSends){
+      assert.match(email.html,/Box of 30 × 2 fl oz sachets/);
+      assert.match(email.html,/NONI-ORIGINAL-SACHETS-30/);
+      assert.match(email.html,/2 boxes \(60 sachets\)/);
+    }
+    assert.equal(h.crmWrites.length,1);
+    const payload=h.crmWrites[0], item=payload.p_line_items[0];
+    assert.equal(item.sku,'NONI-ORIGINAL-SACHETS-30');
+    assert.equal(item.quantity,2);assert.equal(item.quantity_unit,'box');assert.equal(item.total_sachets,60);
+    assert.equal(item.stripe_product_id,noniSachetProduct.id);
+    assert.equal(item.stripe_price_id,discounted?'price_ephemeral_mock':'price_1UiEnWGaIkBjCnN2aBbbSanB');
+    assert.equal(item.amount_total_cents,discounted?14000:20000);
+    assert.equal(item.effective_discount_cents,discounted?6000:0);
+    assert.equal(payload.p_amount,order.amount_total);
+    if(discounted){assert.equal(payload.p_line_items[1].quantity_unit,'bottle');assert.equal(payload.p_line_items[1].total_sachets,null);}
+  }
+});
+test('unpaid and expired Noni checkouts never write CRM or send emails',async()=>{
+  const order=mockNoniOrder({paid:false});const h=harness({paidSession:order});
+  assert.equal((await h.webhook(order)).statusCode,200);
+  assert.equal((await h.webhook(order,'checkout.session.expired')).statusCode,200);
+  assert.equal(h.crmWrites.length,0);assert.equal(h.emailSends.length,0);
+});
+test('CRM failure retries before emails; missing credentials preserve existing emails',async()=>{
+  const order=mockNoniOrder({quantity:1});
+  const h=harness({paidSession:order,crmStatus:503});
+  assert.equal((await h.webhook(order)).statusCode,500);
+  assert.equal(h.emailSends.length,0);
+  const h2=harness({paidSession:order,crmConfigured:false});
+  assert.equal((await h2.webhook(order)).statusCode,200);
+  assert.equal(h2.crmWrites.length,0);assert.equal(h2.emailSends.length,2);
+  assert.match(h2.emailSends[0].html,/1 box \(30 sachets\)/);
 });
