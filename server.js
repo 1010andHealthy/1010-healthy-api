@@ -644,7 +644,7 @@ async function recordPaidPurchase(fullSession, session, lineItems, paidAt, shipp
     p_line_items: lineItems.map(orderLineSnapshot),
   };
   const result = await fetch(url.replace(/\/$/,'') + '/rest/v1/rpc/record_stripe_paid_purchase', {
-    method:'POST', headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json'},
+    method:'POST', headers:{apikey:key,...(key.startsWith('sb_secret_') ? {} : {Authorization:'Bearer '+key}),'Content-Type':'application/json'},
     body:JSON.stringify(payload), signal:AbortSignal.timeout(10000),
   });
   if (!result.ok) throw new Error('CRM purchase write failed: HTTP ' + result.status);
