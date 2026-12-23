@@ -791,3 +791,77 @@ test('paid campaign checkout carries UTMs into CRM and keeps product SKU',async(
  for(const [k,v] of Object.entries(decemberUTM))assert.equal(h.crmWrites[0].p_utm[k],v);
  assert.equal(h.crmWrites[0].p_line_items[0].sku,'NONI-ORIGINAL-SACHETS-30');
 });
+
+const january = {
+  ...decemberUTM, utm_campaign: 'january_2027', acquisition_channel: 'qr_newsletter_print',
+  landing_page: '/shop/product/tahitian-noni-original', first_visit: '2026-12-23T23:45:00.000Z',
+};
+const januaryClock = { nowISO: '2027-01-03T15:00:00Z' };
+
+test('January print checkout carries distinct channel and source through payment and paid purchase', async () => {
+  const priceId = 'price_1U9pFPGaIkBjCnN2xWaDfZG8';
+  const h = harness({...januaryClock, priceOverrides: {[priceId]: 5500}});
+  const r = await h.submit({...ship(priceId), metadata: {...january,
+    landing_page: 'https://www.1010andhealthy.com' + january.landing_page + '?email=person@example.org#token',
+    source: 'forged', int_utm_campaign: 'other'}});
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.session.shipping_options[0].shipping_rate_data.fixed_amount.amount, 895);
+  assert.equal(r.session.metadata.source, '1010andhealthy.com');
+  const order = mockNoniOrder();
+  order.metadata = {...order.metadata, ...r.session.metadata};
+  const paid = harness({...januaryClock, paidSession: order});
+  assert.equal((await paid.webhook(order)).statusCode, 200);
+  assert.equal(paid.crmWrites.length, 1);
+  for (const record of [r.session.metadata, r.session.payment_intent_data.metadata, paid.crmWrites[0].p_utm]) {
+    for (const [key, value] of Object.entries(january)) assert.equal(record[key], value, key);
+    assert.equal(record.int_utm_campaign, undefined);
+  }
+});
+
+test('normalizes first visit from seconds, milliseconds or timezone offset', async () => {
+  const ms = Date.parse(january.first_visit);
+  for (const first_visit of [ms, String(ms), ms / 1000, String(ms / 1000), '2026-12-23T18:45:00-05:00']) {
+    const r = await harness(januaryClock).submit({...ship(ids[0]), metadata: {first_visit}});
+    assert.equal(r.session.metadata.first_visit, january.first_visit);
+  }
+});
+
+test('invalid attribution is omitted without changing checkout', async () => {
+  for (const [landing_page, acquisition_channel, first_visit] of [
+    ['https://1010andhealthy.com.example.org/shop','person@example.org','2026-02-30T00:00:00Z'],
+    ['//shop','5551234567','2035-01-01T00:00:00Z'],
+    ['/account/private','a'.repeat(65), 'invalid'],
+    ['/shop/product/a%40example.com','Jane Doe',{}],
+    ['/shop/product/1234567890','qr\nprint',0],
+    [[],{},[]], ['/shop/../checkout','qr_1234567890',null],
+  ]) {
+    const r = await harness(januaryClock).submit({...ship(ids[0]),metadata: {landing_page,acquisition_channel,first_visit,...decemberUTM}});
+    assert.equal(r.statusCode, 200);
+    for (const record of [r.session.metadata, r.session.payment_intent_data.metadata]) {
+      for (const key of ['first_visit','landing_page','acquisition_channel']) assert.equal(record[key],undefined);
+      assert.equal(record.utm_campaign, 'december_2026');
+    }
+  }
+});
+
+test('preserves selected external or fallback campaign without promoting internal touches', async () => {
+  for (const [utm_source,utm_medium,utm_campaign,acquisition_channel] of [
+    ['google','cpc','winter','paid_search'],['wellness_letter','website','january_2027','internal'],
+    ['qr_newsletter_print','qr','wellness_letter','qr_newsletter_print'],
+  ]) {
+    const fields = {utm_source,utm_medium,utm_campaign,acquisition_channel,landing_page:'/resources/wellness-letter/2027-01'};
+    const r = await harness(januaryClock).submit({...ship(ids[0]), metadata:{...fields,int_utm_source:'other'}});
+    for (const [k,v] of Object.entries(fields)) assert.equal(r.session.metadata[k],v);
+    assert.equal(r.session.metadata.int_utm_source,undefined);
+  }
+});
+
+test('paid webhook sanitizes metadata again before sending to CRM', async () => {
+  const order = mockNoniOrder();
+  Object.assign(order.metadata, january, {landing_page:'/shop?token=private',acquisition_channel:'person@example.org'});
+  const h = harness({...januaryClock, paidSession:order});
+  await h.webhook(order);
+  assert.equal(h.crmWrites[0].p_utm.landing_page,'/shop');
+  assert.equal(h.crmWrites[0].p_utm.acquisition_channel,undefined);
+  assert.equal(h.crmWrites[0].p_utm.first_visit,january.first_visit);
+});
