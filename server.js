@@ -33,7 +33,7 @@ app.use(express.json());
 
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', attribution_revision: 'wellness-letter-utm-v1', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', attribution_revision: 'wellness-letter-utm-v2', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
 });
 
 app.get('/', (req, res) => {
@@ -105,6 +105,34 @@ async function verifyLocalDeliveryAddress(address) {
   });
 }
 
+// Only retain public storefront paths. Never copy a raw URL, query or fragment.
+function publicLandingPath(input) {
+  if (typeof input !== 'string' || input.length > 2048) return;
+  const raw = input.trim().split(/[?#]/, 1)[0];
+  const path = raw.replace(/^https:\/\/(?:www\.)?1010andhealthy\.com(?=\/|$)/i, '');
+  if (!path && raw) return '/';
+  if (path.length > 120 || /\d{6}/.test(path)) return;
+  if (/^\/(?:(?:about|contact|shop|local|resources|health-goals|start|ebook|electrolytes|wellness-letter|videos|testimonials|partner)\/?)?$/.test(path)
+      || /^\/go\/wellness-newsletter-print\/?$/.test(path)
+      || /^\/resources\/wellness-letter(?:\/20\d\d-(?:0[1-9]|1[012]))?\/?$/.test(path)
+      || /^\/shop\/product\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/.test(path)) return path;
+}
+
+function firstVisitISO(input) {
+  const value = typeof input === 'string' ? input.trim() :
+    typeof input === 'number' ? String(input) : '';
+  let ms;
+  if (/^\d{10}(?:\d{3})?$/.test(value)) {
+    ms = Number(value) * (value.length === 10 ? 1000 : 1);
+  } else if (/^20\d\d-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
+    const date = value.slice(0, 10);
+    const day = Date.parse(date);
+    if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== date) return;
+    ms = Date.parse(value);
+  }
+  if (ms >= Date.UTC(2000, 0, 1) && ms <= Date.now() + 300000) return new Date(ms).toISOString();
+}
+
 // Client-supplied attribution is reporting data only, never price or discount authority.
 function checkoutCampaignMetadata(metadata) {
   const result = {};
@@ -115,6 +143,13 @@ function checkoutCampaignMetadata(metadata) {
       if (clean && clean.length <= 120 && /^[a-zA-Z0-9][a-zA-Z0-9_. -]*$/.test(clean)) result[field] = clean;
     }
   }
+  const channel = metadata?.acquisition_channel;
+  if (typeof channel === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(channel.trim())
+      && !/\d{6}/.test(channel)) result.acquisition_channel = channel.trim();
+  const landing = publicLandingPath(metadata?.landing_page);
+  const first = firstVisitISO(metadata?.first_visit);
+  if (landing) result.landing_page = landing;
+  if (first) result.first_visit = first;
   return result;
 }
 app.post('/api/create-checkout-session', async (req, res) => {
@@ -641,8 +676,8 @@ async function recordPaidPurchase(fullSession, session, lineItems, paidAt, shipp
   const details = fullSession.customer_details || session.customer_details || {};
   const [firstName = '', ...lastParts] = (details.name || '').trim().split(/\s+/);
   const customer = fullSession.customer || session.customer;
-  const utm = {};
-  for (const field of ['source','utm_source','utm_medium','utm_campaign','utm_content','utm_term','discount_code_entered','promo_code','partner_group','partner_code','holiday_offer','holiday_savings_cents','nonholiday_discount_cents']) {
+  const utm = checkoutCampaignMetadata(metadata);
+  for (const field of ['source','discount_code_entered','promo_code','partner_group','partner_code','holiday_offer','holiday_savings_cents','nonholiday_discount_cents']) {
     if (typeof metadata[field] === 'string' && metadata[field]) utm[field] = metadata[field];
   }
   const payload = {
