@@ -19,6 +19,7 @@ async function inspect(env,http,action,digest){
   const row=await rpc(env,http,'email_confirmation',{p_action:action,p_hash:digest});
   if(!row) return null;
   if(!row.email) return false;
+  if (!require('./consent-recipient')(row.email,env)) return false;
   const state=await worker.lookupKit(row.email,env,http);
   if(state==='blocked'){
     await rpc(env,http,'consent_guard',{p_action:'suppress',p_email:row.email,p_source:row.source});
