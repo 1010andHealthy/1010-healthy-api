@@ -43,3 +43,18 @@ test('dispatcher fails closed on an untrusted origin format',async()=>{
    CONFIRMATION_ORIGIN:'http://example.org'},http:()=>calls++}));
  assert.equal(calls,0);
 });
+test('staging inbox list defaults to deny, exact addresses only',()=>{
+ const allowed=require('../consent-recipient');
+ assert(!allowed('test@example.org',{}));
+ const settings={CONSENT_TEST_INBOXES:' Test@example.org,other@example.org '};
+ assert(allowed('test@example.org',settings));
+ assert(!allowed('test+new@example.org',settings));
+ assert(!allowed('test@example.org',{CONSENT_TEST_INBOXES:'*@example.org'}));
+});
+test('out-of-scope queued email never reaches Kit or Resend',async()=>{
+ const calls=[];
+ const http=async url=>{calls.push(url);return {ok:true,json:async()=>({email:'outside@example.org',source:'quiz'})}};
+ assert.equal(await flow.dispatch({env:{...env,RESEND_API_KEY:'test',CONFIRMATION_FROM:'test@example.org',
+   CONFIRMATION_ORIGIN:'https://example.org',CONSENT_TEST_INBOXES:'test@example.org'},http}),'held');
+ assert.deepEqual(calls,['https://mock.invalid/rest/v1/rpc/email_confirmation']);
+});
