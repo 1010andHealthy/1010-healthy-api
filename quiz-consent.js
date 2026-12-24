@@ -12,14 +12,26 @@ module.exports = async function quizConsent(req, res, source='quiz') {
       normalized.length > 254 || /[<>,;:\\]|[\x00-\x1f\x7f]/.test(normalized) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
     return res.status(400).json({status:'invalid'});
   }
+  if (!require('./consent-recipient')(normalized,process.env)) return res.status(403).json({status:'restricted'});
   const confirm = process.env.EMAIL_CONFIRMATION_ENABLED==='true';
-  const rpc = confirm?'queue_email_confirmation':quiz?'record_quiz_consent_request':'record_resource_request';
+  const resource=confirm && !quiz;
+  const lead={};
+  if (resource) {
+    const fields=req.body.lead;
+    if (typeof fields?.first_name!=='string' || !fields.first_name.trim()) return res.status(400).json({status:'invalid'});
+    for (const k of ['first_name','last_name','phone','utm_source','utm_medium','utm_campaign','utm_content','landing_page','referrer','first_visit']) {
+      if (fields[k]==null) continue;
+      if (typeof fields[k]!=='string'||fields[k].length>2048) return res.status(400).json({status:'invalid'});
+      lead[k]=fields[k].trim();
+    }
+  }
+  const rpc = resource?'record_pending_resource':confirm?'queue_email_confirmation':quiz?'record_quiz_consent_request':'record_resource_request';
   try {
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error();
     const result = await fetch(SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/rpc/'+rpc, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(5000),
       headers:{apikey:SUPABASE_SERVICE_ROLE_KEY, Authorization:'Bearer '+SUPABASE_SERVICE_ROLE_KEY, 'Content-Type':'application/json'},
-      body:JSON.stringify({...(quiz && !confirm?{}:{p_source:source}),p_email:normalized,p_opt_in:true,p_version:consent_version})
+      body:JSON.stringify({...(resource?{p_lead:lead}:{}),...(quiz && !confirm?{}:{p_source:source}),p_email:normalized,p_opt_in:true,p_version:consent_version})
     });
     if (!result.ok) throw new Error();
     return res.status(202).json({status:'received'});
