@@ -3,7 +3,7 @@ begin;
 create table private.email_confirmations (
   email text not null, source text not null check(source in ('guide','ebook','quiz')),
   requested_at timestamptz not null, copy_version text not null,
-  token_hash text unique, issued_at timestamptz, confirmed_at timestamptz,
+  new_person_id uuid, token_hash text unique, issued_at timestamptz, confirmed_at timestamptz,
   primary key(email,source), check(copy_version=source||'-marketing-v1')
 );
 alter table private.email_confirmations enable row level security;
@@ -54,6 +54,35 @@ begin
 end;
 $$;
 
+-- Only new profiles created inside this transaction can acquire fresh permission.
+create function public.record_pending_resource(p_email text,p_source text,p_opt_in boolean,p_version text,p_lead jsonb)
+returns void language plpgsql security definer set search_path='' as $$
+declare e text:=lower(btrim(p_email)); saved jsonb;
+begin
+  if p_opt_in is not true then return; end if;
+  if p_source is null or p_source not in ('guide','ebook') or p_version is distinct from p_source||'-marketing-v1'
+    or nullif(btrim(p_lead->>'first_name'),'') is null then raise exception 'invalid resource request'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(e,0));
+  if p_source='guide' then
+    saved:=public.submit_electrolyte_lead(p_lead->>'first_name',e,p_lead->>'last_name',p_lead->>'phone',
+      false,p_lead->>'utm_source',p_lead->>'utm_medium',p_lead->>'utm_campaign',p_lead->>'utm_content',
+      p_lead->>'landing_page',p_lead->>'referrer',p_lead->>'first_visit');
+  else
+    saved:=public.submit_ebook_lead(p_lead->>'first_name',e,p_lead->>'last_name',p_lead->>'phone',
+      false,p_lead->>'utm_source',p_lead->>'utm_medium',p_lead->>'utm_campaign',p_lead->>'utm_content',
+      p_lead->>'landing_page',p_lead->>'referrer',p_lead->>'first_visit');
+  end if;
+  if saved->>'success' is distinct from 'true' then raise exception 'resource save failed'; end if;
+  perform public.queue_email_confirmation(e,p_source,true,p_version);
+  if saved->>'is_new'='true' then
+    update private.email_confirmations set new_person_id=(saved->>'person_id')::uuid
+      where email=e and source=p_source and issued_at is null and requested_at=now();
+  end if;
+end;
+$$;
+revoke all on function public.record_pending_resource(text,text,boolean,text,jsonb) from public,anon,authenticated;
+grant execute on function public.record_pending_resource(text,text,boolean,text,jsonb) to service_role;
+
 create function public.email_confirmation(p_action text,p_hash text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare c private.email_confirmations%rowtype; eligible boolean; result jsonb;
@@ -91,13 +120,19 @@ begin
   if not eligible then return '{}'::jsonb; end if;
   -- Veto ambiguous, revoked or incomplete existing profiles. Never overwrite them.
   select (count(*)=0 and c.source='quiz') or (count(*)=1 and bool_and(
-    email_marketing_consent is true and email_consent_at is not null and email_consent_at<=now()
+    ((email_marketing_consent is true and email_consent_at is not null and email_consent_at<=now())
+     or (id=c.new_person_id and email_marketing_consent is false and email_consent_at is null and email_consent_source is null))
     and case c.source when 'guide' then lead_magnet_electrolytes is true
     when 'ebook' then lead_magnet_4_hormones is true else true end))
     into eligible from public.persons where lower(btrim(email))=c.email;
   if eligible is not true then return '{}'::jsonb; end if;
   result:=jsonb_build_object('email',c.email,'source',c.source);
   if p_action='confirm' then
+    if c.new_person_id is not null then
+      update public.persons set email_marketing_consent=true,email_consent_source=c.copy_version,email_consent_at=now()
+        where id=c.new_person_id and lower(btrim(email))=c.email and email_marketing_consent is false
+          and email_consent_at is null and email_consent_source is null;
+    end if;
     if c.source='quiz' and not exists(select 1 from public.persons where lower(btrim(email))=c.email) then
       insert into public.persons(email,first_name,email_marketing_consent,email_consent_source,email_consent_at)
         values(c.email,'Friend',true,'quiz-marketing-v1',now());
