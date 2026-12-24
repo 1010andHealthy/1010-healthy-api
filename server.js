@@ -107,8 +107,9 @@ async function verifyLocalDeliveryAddress(address) {
 
 // Only retain public storefront paths. Never copy a raw URL, query or fragment.
 function publicLandingPath(input) {
-  if (typeof input !== 'string' || input.length > 2048) return;
-  const raw = input.trim().split(/[?#]/, 1)[0];
+  if (typeof input !== 'string') return;
+  // Discard click IDs and other query data before checking the path length.
+  const raw = input.split(/[?#]/, 1)[0].trim();
   const path = raw.replace(/^https:\/\/(?:www\.)?1010andhealthy\.com(?=\/|$)/i, '');
   if (!path && raw) return '/';
   if (path.length > 120 || /\d{6}/.test(path)) return;
@@ -143,9 +144,14 @@ function checkoutCampaignMetadata(metadata) {
       if (clean && clean.length <= 120 && /^[a-zA-Z0-9][a-zA-Z0-9_. -]*$/.test(clean)) result[field] = clean;
     }
   }
-  const channel = metadata?.acquisition_channel;
-  if (typeof channel === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(channel.trim())
-      && !/\d{6}/.test(channel)) result.acquisition_channel = channel.trim();
+  // The frontend copies the selected source verbatim except for direct/vehicle.
+  // Preserve its case and allow punctuation only when the validated source matches.
+  const channel = typeof metadata?.acquisition_channel === 'string'
+    ? metadata.acquisition_channel.trim() : '';
+  if (channel && !/\d{6}/.test(channel) &&
+      (channel === result.utm_source || /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(channel))) {
+    result.acquisition_channel = channel;
+  }
   const landing = publicLandingPath(metadata?.landing_page);
   const first = firstVisitISO(metadata?.first_visit);
   if (landing) result.landing_page = landing;
