@@ -1,6 +1,6 @@
-// Private worker only. No subscriber creation, form subscription or reactivation.
+// Only the confirmed callback can request creation. Never subscribe via a form.
 const tags = new Map([['guide',24975072],['ebook',27822899],['quiz',27822900]]);
-async function processRequest(email,source,{env=process.env,http=fetch}={}) {
+async function processRequest(email,source,{env=process.env,http=fetch,confirmedNew=false}={}) {
   if (env.CONSENT_TAGGING_ENABLED!=='true') return 'disabled';
   const key=env.KIT_V4_API_KEY, role=env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key || !role || !env.SUPABASE_URL?.startsWith('https://')) return 'unavailable';
@@ -22,21 +22,26 @@ async function processRequest(email,source,{env=process.env,http=fetch}={}) {
   try {
     const status=await guard('check');
     if (status!=='ready') return status;
-    const query=new URLSearchParams({email_address:email,status:'all',include:'tags'});
-    const lookup=await http(kit+'subscribers?'+query,{...options(),headers});
-    if (!lookup.ok) return 'unavailable';
-    const {subscribers:list,pagination}=await lookup.json();
-    if (!Array.isArray(list) || pagination?.has_next_page!==false || list.length>1) return 'review';
-    if (!list.length) return 'pending';
-    const user=list[0];
-    if (user.email_address.trim().toLowerCase()!==email || !Number.isSafeInteger(user.id) || user.id<=0) return 'review';
-    if (['cancelled','bounced','complained','blocked','unsubscribed'].includes(user.state)) return await guard('suppress');
-    if (user.state!=='active') return 'pending';
-    if (!Array.isArray(user.tags)) return 'review';
+    const lookup=()=>lookupKit(email,env,http);
+    let user=await lookup();
+    if (user==='blocked') return await guard('suppress');
+    if (user==='new' && !confirmedNew) return 'pending';
+    if (typeof user==='string' && user!=='new') return user;
     const tag=tags.get(source);
     const result=await guard('claim');
     if (result!=='claimed') return result;
     claimed=true;
+    if (user==='new') {
+      const response=await http(kit+'subscribers',{...options(),method:'POST',
+        headers:{...headers,'Content-Type':'application/json'},
+        body:JSON.stringify({email_address:email,state:'active'})});
+      if (![200,201].includes(response.status)) throw Error();
+      const created=(await response.json()).subscriber;
+      user=await lookup();
+      if (user==='blocked') return await guard('suppress');
+      if (typeof user==='string' || user.id!==created?.id) throw Error();
+      if (await guard('check')!=='busy') throw Error();
+    }
     if (!user.tags.some(t=>t.id===tag)) {
       const r=await http(kit+'tags/'+tag+'/subscribers/'+user.id,{...options(),method:'POST',headers});
       if (![200,201,204].includes(r.status)) throw Error();
@@ -48,7 +53,22 @@ async function processRequest(email,source,{env=process.env,http=fetch}={}) {
     return 'uncertain';
   }
 }
+async function lookupKit(email,env,http) {
+  const query=new URLSearchParams({email_address:email,status:'all',include:'tags'});
+  const lookup=await http('https://api.kit.com/v4/subscribers?'+query,{
+    redirect:'error',signal:AbortSignal.timeout(5000),headers:{'X-Kit-Api-Key':env.KIT_V4_API_KEY}});
+  if (!lookup.ok) return 'unavailable';
+  const {subscribers:list,pagination}=await lookup.json();
+  if (!Array.isArray(list) || pagination?.has_next_page!==false || list.length>1) return 'review';
+  if (!list.length) return 'new';
+  const user=list[0];
+  if (user.email_address.trim().toLowerCase()!==email || !Number.isSafeInteger(user.id) || user.id<=0) return 'review';
+  if (['cancelled','bounced','complained','blocked','unsubscribed'].includes(user.state)) return 'blocked';
+  if (user.state!=='active') return 'pending';
+  return Array.isArray(user.tags)?user:'review';
+}
 module.exports=processRequest;
+module.exports.lookupKit=lookupKit;
 
 // One reviewed request per invocation. Pass JSON through protected stdin only.
 if (require.main===module) {
