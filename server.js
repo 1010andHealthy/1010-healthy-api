@@ -18,6 +18,14 @@ const allowedOrigins = [
   'http://localhost:3000',
 ];
 
+// Same-origin confirmation lives on the API host, separate from storefront CORS.
+app.get('/api/confirm-email', (req,res)=>require('./email-confirmation').page(req,res));
+app.post('/api/confirm-email', (req,res,next)=>{
+  const origin=process.env.CONFIRMATION_ORIGIN;
+  if (!origin || req.headers.origin!==origin || !req.is('application/json')) return res.sendStatus(403);
+  next();
+},express.json({limit:'2kb'}),(req,res)=>require('./email-confirmation').confirm(req,res));
+
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
@@ -35,9 +43,6 @@ app.post('/api/quiz-consent', (req, res) => require('./quiz-consent')(req, res))
 for (const source of ['guide','ebook']) {
   app.post('/api/'+source+'-consent', (req,res) => require('./quiz-consent')(req,res,source));
 }
-
-app.get('/api/confirm-email', (req,res)=>require('./email-confirmation').page(req,res));
-app.post('/api/confirm-email', (req,res)=>require('./email-confirmation').confirm(req,res));
 
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
