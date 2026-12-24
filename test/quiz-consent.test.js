@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const handler = require('../quiz-consent');
 const sample = {email:' Demo@Example.org ',marketing_consent:true,consent_version:'quiz-marketing-v1'};
 async function run(t,body,enabled=true,ok=true,source="quiz") {
+  process.env.CONSENT_TEST_INBOXES='demo@example.org';
   process.env.QUIZ_CONSENT_ENABLED=String(enabled);
   process.env.SUPABASE_URL='https://mock.invalid';
   process.env.SUPABASE_SERVICE_ROLE_KEY='mock';
@@ -31,7 +32,7 @@ test('only minimal fields reach private queue, never a Kit send',async t=>{
 test('database failure cannot claim success',async t=>assert.equal((await run(t,sample,true,false)).code,503));
 
 const processRequest=require('../consent-guard');
-const env={CONSENT_TAGGING_ENABLED:'true',KIT_V4_API_KEY:'test',SUPABASE_SERVICE_ROLE_KEY:'role',SUPABASE_URL:'https://mock.invalid'};
+const env={CONSENT_TEST_INBOXES:"demo@example.org",CONSENT_TAGGING_ENABLED:'true',KIT_V4_API_KEY:'test',SUPABASE_SERVICE_ROLE_KEY:'role',SUPABASE_URL:'https://mock.invalid'};
 async function simulate({state='active',source='quiz',status='ready',claim='claimed',tags=[],fail=false,duplicate=false,lookup=true}={}){
   const calls=[];
   const http=async(url,config)=>{
