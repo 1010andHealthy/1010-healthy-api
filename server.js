@@ -32,6 +32,10 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handl
 app.use(express.json());
 app.post('/api/quiz-consent', (req, res) => require('./quiz-consent')(req, res));
 
+for (const source of ['guide','ebook']) {
+  app.post('/api/'+source+'-consent', (req,res) => require('./quiz-consent')(req,res,source));
+}
+
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', attribution_revision: 'wellness-letter-utm-v2', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
