@@ -7,6 +7,7 @@ async function processRequest(email,source,{env=process.env,http=fetch,confirmed
   if (!tags.has(source) || typeof email!=='string') return 'invalid';
   email=email.trim().toLowerCase();
   if (email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return 'invalid';
+  if (!require('./consent-recipient')(email,env)) return 'blocked';
   const options=()=>({redirect:'error',signal:AbortSignal.timeout(5000)});
   const guard=async action=>{
     const response=await http(env.SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/rpc/consent_guard',{
