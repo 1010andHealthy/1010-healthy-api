@@ -30,6 +30,7 @@ app.use(cors({
 // ─── BODY PARSING ────────────────────────────────────────────────────────────
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleWebhook);
 app.use(express.json());
+app.post('/api/quiz-consent', (req, res) => require('./quiz-consent')(req, res));
 
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
