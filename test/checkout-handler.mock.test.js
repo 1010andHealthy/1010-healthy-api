@@ -865,3 +865,59 @@ test('paid webhook sanitizes metadata again before sending to CRM', async () => 
   assert.equal(h.crmWrites[0].p_utm.acquisition_channel,undefined);
   assert.equal(h.crmWrites[0].p_utm.first_visit,january.first_visit);
 });
+
+// Sintra selects the source before checkout. Test the resulting payloads, not browser storage.
+const printSignup = {
+  utm_source: 'qr_newsletter_print', utm_medium: 'qr', utm_campaign: 'wellness_letter',
+  utm_content: 'printed_newsletter', acquisition_channel: 'qr_newsletter_print',
+  first_visit: '2026-12-23T23:54:17.959Z',
+  landing_page: '/wellness-letter?utm_source=qr_newsletter_print&utm_medium=qr&utm_campaign=wellness_letter&utm_content=printed_newsletter',
+};
+const shoppingQR = {
+  ...january, acquisition_channel: 'wellness_letter',
+  landing_page: '/shop/product/tahitian-noni-original?utm_source=wellness_letter&utm_medium=qr_code&utm_campaign=january_2027&utm_content=tahitian_noni_feature',
+};
+const googleAd = {
+  utm_source: 'google', utm_medium: 'cpc', utm_campaign: 'slenderiiz_search_dec2026',
+  utm_content: 'ad1', acquisition_channel: 'google', first_visit: '2026-12-23T23:54:26.651Z',
+  landing_page: '/?utm_source=google&utm_medium=cpc&utm_campaign=slenderiiz_search_dec2026&utm_content=ad1&gclid=TESTGCLID123',
+};
+for (const [label, metadata, pathOnly] of [
+  ['printed signup', printSignup, '/wellness-letter'],
+  ['January shopping QR', shoppingQR, january.landing_page],
+  ['Google Ads retained after internal click', googleAd, '/'],
+  ['website fallback', {...shoppingQR, utm_medium:'website', landing_page:january.landing_page+'?utm_medium=website'}, january.landing_page],
+  ['vehicle', {utm_source:'vehicle', acquisition_channel:'vehicle_qr_code', landing_page:'/?utm_source=vehicle'}, '/'],
+  ['campaign only', {utm_campaign:'winter', acquisition_channel:'direct', landing_page:'/?utm_campaign=winter'}, '/'],
+  ['case-sensitive source', {...googleAd, utm_source:'Google', acquisition_channel:'Google', landing_page:'/?utm_source=Google'}, '/'],
+  ['source with spaces and punctuation', {utm_source:'Partner.Co Print', acquisition_channel:'Partner.Co Print', landing_page:'/shop'}, '/shop'],
+  ['long click ID', {utm_source:'meta', acquisition_channel:'meta', landing_page:'/shop?fbclid='+'x'.repeat(3000)}, '/shop'],
+]) {
+  test('v2 attribution through paid webhook: '+label, async () => {
+    const r = await harness(januaryClock).submit({...ship(ids[0]),metadata});
+    assert.equal(r.statusCode,200);
+    const order = mockNoniOrder();
+    order.metadata = {...order.metadata,...r.session.metadata};
+    const h = harness({...januaryClock,paidSession:order});
+    assert.equal((await h.webhook(order)).statusCode,200);
+    for (const output of [r.session.metadata,r.session.payment_intent_data.metadata,h.crmWrites[0].p_utm]) {
+      for (const [field,value] of Object.entries({...metadata,landing_page:pathOnly})) {
+        assert.equal(output[field],value,field);
+      }
+      assert.doesNotMatch(JSON.stringify(output),/gclid|fbclid|TESTGCLID123/i);
+    }
+  });
+}
+test('PBC10 partner and price survive January shopping attribution', async () => {
+  const bottle = 'price_1U9pFPGaIkBjCnN2xWaDfZG8';
+  const h = harness({...januaryClock,priceOverrides:{[bottle]:5500}});
+  const r = await h.submit({...ship(bottle,'PBC10'),metadata:shoppingQR});
+  assert.equal(r.statusCode,200);
+  assert.equal(Number(r.session.metadata.nonholiday_discount_cents),550);
+  assert.equal(cents(r),895);
+  for (const record of [r.session.metadata,r.session.payment_intent_data.metadata]) {
+    assert.equal(record.partner_code,'PBC10');
+    assert.equal(record.partner_group,'Purdue Bodybuilding Club');
+    assert.equal(record.utm_campaign,'january_2027');
+  }
+});
