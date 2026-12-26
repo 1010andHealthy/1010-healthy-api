@@ -21,6 +21,20 @@ module.exports = async function quizConsent(req, res, source='quiz') {
     if (typeof fields?.first_name!=='string' || !fields.first_name.trim()) return res.status(400).json({status:'invalid'});
     for (const k of ['first_name','last_name','phone','utm_source','utm_medium','utm_campaign','utm_content','landing_page','referrer','first_visit']) {
       if (fields[k]==null) continue;
+      if (k==='landing_page'||k==='referrer') {
+        if (typeof fields[k]!=='string') return res.status(400).json({status:'invalid'});
+        // Strip sensitive query data before length validation, including long ad URLs.
+        const raw=fields[k].trim().split(/[?#]/,1)[0];
+        if (!raw || raw.length>2048 || /[\\\x00-\x1f]/.test(raw)) continue;
+        try {
+          const relative=raw.startsWith('/') && !raw.startsWith('//');
+          const url=relative?new URL(raw,'https://local.invalid'):new URL(raw);
+          if (!['http:','https:'].includes(url.protocol) || url.username || url.password) continue;
+          const clean=(relative?'':url.origin)+url.pathname;
+          if (clean.length<=2048) lead[k]=clean;
+        } catch { /* Ignore malformed optional attribution. */ }
+        continue;
+      }
       if (typeof fields[k]!=='string'||fields[k].length>2048) return res.status(400).json({status:'invalid'});
       lead[k]=fields[k].trim();
     }
