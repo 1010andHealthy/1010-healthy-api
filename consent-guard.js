@@ -38,15 +38,27 @@ async function processRequest(email,source,{env=process.env,http=fetch,confirmed
         body:JSON.stringify({email_address:email,state:'active'})});
       if (![200,201].includes(response.status)) throw Error();
       const created=(await response.json()).subscriber;
-      if (!Number.isSafeInteger(created?.id) || created.id<=0) throw Error();
-      // Kit search can lag a successful creation. Retry only empty reads, never writes.
+      if (!Number.isSafeInteger(created?.id) || created.id<=0 ||
+          created.email_address?.trim().toLowerCase()!==email || created.state!=='active') throw Error();
+      // Email search can lag. Verify the specific subscriber returned by Kit.
+      const endpoint=kit+'subscribers/'+created.id;
+      let read;
       for (const delay of [0,300,800,1500,2500]) {
         if (delay) await wait(delay);
-        user=await lookup();
-        if (user!=='new') break;
+        read=await http(endpoint,{...options(),headers});
+        if (read.status!==404) break;
       }
-      if (user==='blocked') return await guard('suppress');
-      if (typeof user==='string' || user.id!==created?.id) throw Error();
+      if (!read.ok) throw Error();
+      user=(await read.json()).subscriber;
+      if (user?.id!==created.id || user.email_address?.trim().toLowerCase()!==email) throw Error();
+      if (['cancelled','bounced','complained','blocked','unsubscribed'].includes(user.state)) return await guard('suppress');
+      if (user.state!=='active') throw Error();
+      const list=await http(endpoint+'/tags',{...options(),headers});
+      if (!list.ok) throw Error();
+      const current=await list.json();
+      if (current.pagination?.has_next_page!==false || !Array.isArray(current.tags) ||
+          !current.tags.every(t=>Number.isSafeInteger(t.id))) throw Error();
+      user.tags=current.tags;
       if (await guard('check')!=='busy') throw Error();
     }
     if (!user.tags.some(t=>t.id===tag)) {
