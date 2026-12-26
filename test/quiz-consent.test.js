@@ -117,3 +117,26 @@ for (const scenario of ['delayed','missing','blocked','wrong id','already tagged
     assert.equal(result,['already tagged','delayed'].includes(scenario)?'done':scenario==='blocked'?'blocked':'uncertain');
   });
 }
+
+for (const source of ['guide','ebook']) {
+  test(source+' sanitizes URL fields before saving and keeps explicit campaign fields',async t=>{
+    const vars=process.env;
+    vars.RESOURCE_CONSENT_ENABLED='true';
+    vars.EMAIL_CONFIRMATION_ENABLED='true';
+    t.after(()=>{delete vars.EMAIL_CONFIRMATION_ENABLED;});
+    const lead={first_name:'Demo',utm_campaign:'january_2027',
+      landing_page:'https://www.1010andhealthy.com/ebook?email=private&foo='+'x'.repeat(3000),
+      referrer:'https://example.org/article?token=private#section'};
+    const r=await run(t,{...sample,consent_version:source+'-marketing-v1',lead},true,true,source);
+    assert.equal(r.code,202);
+    assert.deepEqual(r.calls[0][1].p_lead,{...lead,landing_page:'https://www.1010andhealthy.com/ebook',referrer:'https://example.org/article'});
+  });
+  test(source+' retains relative paths and drops credential URLs',async t=>{
+    process.env.RESOURCE_CONSENT_ENABLED='true';
+    process.env.EMAIL_CONFIRMATION_ENABLED='true';
+    t.after(()=>{delete process.env.EMAIL_CONFIRMATION_ENABLED;});
+    const lead={first_name:'Demo',landing_page:'/electrolytes#secret',referrer:'https://user:password@example.org/path'};
+    const r=await run(t,{...sample,consent_version:source+'-marketing-v1',lead},true,true,source);
+    assert.deepEqual(r.calls[0][1].p_lead,{first_name:'Demo',landing_page:'/electrolytes'});
+  });
+}
