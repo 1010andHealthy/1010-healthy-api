@@ -21,6 +21,7 @@ const env={QUIZ_CONSENT_ENABLED:'true',RESOURCE_CONSENT_ENABLED:'true',EMAIL_CON
  KIT_V4_API_KEY:'fake',SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'fake',RESEND_API_KEY:'fake',CONFIRMATION_FROM:'test@example.org',CONFIRMATION_ORIGIN:'https://test.invalid'};
 env.CONSENT_TEST_INBOXES=['a','skip','new','late','bounced','expired','error','guide','ebook','declined'].map(n=>n+'@example.org').join(',');
 Object.assign(process.env,env);
+let createdSubscriber;
 let states=new Map(),links=[],tags=[],created=[],rejectSend=false;
 const response=data=>({ok:true,status:200,json:async()=>data});
 const http=async(url,opts)=>{
@@ -43,8 +44,11 @@ const http=async(url,opts)=>{
  if(u.pathname==='/v4/subscribers' && opts.method==='POST'){
    assert.equal(b.state,'active');assert(!states.has(b.email_address));
    states.set(b.email_address,'active');created.push(b.email_address);
-   return response({subscriber:{id:10}});
+   createdSubscriber={id:10,email_address:b.email_address,state:'active'};
+   return response({subscriber:createdSubscriber});
  }
+ if(u.pathname==='/v4/subscribers/10')return response({subscriber:createdSubscriber});
+ if(u.pathname==='/v4/subscribers/10/tags')return response({tags:[],pagination:{has_next_page:false}});
  if(u.pathname==='/v4/subscribers'){
    assert.equal(u.searchParams.get('status'),'all');
    const email_address=u.searchParams.get('email_address'),state=states.get(email_address);
