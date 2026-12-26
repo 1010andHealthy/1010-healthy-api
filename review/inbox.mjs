@@ -41,7 +41,8 @@ async function run(){
      sent=true;
    }else{
      requireSafe(u.origin==='https://api.kit.com');
-     if(opts.method!=='POST')requireSafe(u.pathname==='/v4/subscribers'&&u.searchParams.get('email_address')===email);
+     if(opts.method!=='POST')requireSafe((u.pathname==='/v4/subscribers'&&u.searchParams.get('email_address')===email)||
+       (createdId && ['/v4/subscribers/'+createdId,'/v4/subscribers/'+createdId+'/tags'].includes(u.pathname)));
      else if(u.pathname==='/v4/subscribers')requireSafe(b.email_address===email&&sent&&!createdId);
      else requireSafe(createdId && u.pathname==='/v4/tags/27822900/subscribers/'+createdId);
    }
@@ -52,9 +53,8 @@ async function run(){
      requireSafe(s.email_address.toLowerCase()===email&&s.state==='active'&&Number.isSafeInteger(s.id));
      createdId=s.id;
    }
-   if(createdId && r.ok && opts.method!=='POST' && u.hostname==='api.kit.com'){
-     const rows=(await r.clone().json()).subscribers;
-     console.log('post-create lookup',rows?.length===0?'empty':rows?.length===1&&rows[0].id===createdId&&rows[0].state==='active'&&Array.isArray(rows[0].tags)?'matched':'review');
+   if(createdId && opts.method!=='POST' && u.hostname==='api.kit.com'){
+     console.log('post-create lookup',u.pathname.endsWith('/tags')?'tags':'subscriber',r.status);
    }
    return r;
  };
