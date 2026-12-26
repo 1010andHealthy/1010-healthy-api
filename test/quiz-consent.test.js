@@ -86,3 +86,31 @@ for (const source of ['guide','ebook']){
    assert.equal((await run(t,{...sample,marketing_consent:false},true,true,source)).calls.length,0);
  });
 }
+
+for (const scenario of ['delayed','missing','blocked','wrong id','already tagged','revoked']) {
+  test('after confirmed creation: '+scenario,async()=>{
+    let reads=0,creates=0,writes=0,claimed=false;
+    const waits=[],email='demo@example.org';
+    const reply=data=>({ok:true,status:200,json:async()=>data});
+    const http=async(url,opts)=>{
+      if(url.startsWith(env.SUPABASE_URL+'/')){
+        const action=JSON.parse(opts.body).p_action;
+        if(action==='claim'){claimed=true;return reply('claimed');}
+        if(action==='check')return reply(!claimed?'ready':scenario==='revoked'?'blocked':'busy');
+        return reply(action==='suppress'?'blocked':action);
+      }
+      if(opts.method==='POST'){
+        if(url.endsWith('/subscribers')){creates++;return reply({subscriber:{id:9}});}
+        writes++;return reply({});
+      }
+      const record={email_address:email,id:scenario==='wrong id'?10:9,
+        state:scenario==='blocked'?'cancelled':'active',tags:scenario==='already tagged'?[{id:27822900}]:[]};
+      return reply({pagination:{has_next_page:false},subscribers:++reads<=3||scenario==='missing'?[]:[record]});
+    };
+    const result=await processRequest(email,'quiz',{env,http,confirmedNew:true,wait:async ms=>waits.push(ms)});
+    assert.equal(creates,1);
+    assert.equal(writes,scenario==='delayed'?1:0);
+    assert.deepEqual(waits,scenario==='missing'?[300,800,1500,2500]:[300,800]);
+    assert.equal(result,['already tagged','delayed'].includes(scenario)?'done':scenario==='blocked'?'blocked':'uncertain');
+  });
+}
