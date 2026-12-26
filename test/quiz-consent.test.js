@@ -87,7 +87,7 @@ for (const source of ['guide','ebook']){
  });
 }
 
-for (const scenario of ['delayed','missing','blocked','wrong id','already tagged','revoked']) {
+for (const scenario of ['delayed','missing','blocked','wrong id','already tagged','revoked','wrong email','bad tags','pending','wrong create']) {
   test('after confirmed creation: '+scenario,async()=>{
     let reads=0,creates=0,writes=0,claimed=false;
     const waits=[],email='demo@example.org';
@@ -100,17 +100,20 @@ for (const scenario of ['delayed','missing','blocked','wrong id','already tagged
         return reply(action==='suppress'?'blocked':action);
       }
       if(opts.method==='POST'){
-        if(url.endsWith('/subscribers')){creates++;return reply({subscriber:{id:9}});}
+        if(url.endsWith('/subscribers')){creates++;return reply({subscriber:{id:9,state:'active',email_address:scenario==='wrong create'?'other@example.org':email}});}
         writes++;return reply({});
       }
-      const record={email_address:email,id:scenario==='wrong id'?10:9,
-        state:scenario==='blocked'?'cancelled':'active',tags:scenario==='already tagged'?[{id:27822900}]:[]};
-      return reply({pagination:{has_next_page:false},subscribers:++reads<=3||scenario==='missing'?[]:[record]});
+      if(url.includes('/subscribers?')) return reply({pagination:{has_next_page:false},subscribers:[]});
+      if(url.endsWith('/subscribers/9/tags')) return reply({pagination:{has_next_page:scenario==='bad tags'},tags:scenario==='already tagged'?[{id:27822900}]:[]});
+      assert.equal(url,'https://api.kit.com/v4/subscribers/9');
+      if(++reads<=2||scenario==='missing')return {ok:false,status:404};
+      return reply({subscriber:{email_address:scenario==='wrong email'?'other@example.org':email,
+        id:scenario==='wrong id'?10:9,state:scenario==='blocked'?'cancelled':scenario==='pending'?'inactive':'active'}});
     };
     const result=await processRequest(email,'quiz',{env,http,confirmedNew:true,wait:async ms=>waits.push(ms)});
     assert.equal(creates,1);
     assert.equal(writes,scenario==='delayed'?1:0);
-    assert.deepEqual(waits,scenario==='missing'?[300,800,1500,2500]:[300,800]);
+    assert.deepEqual(waits,scenario==='wrong create'?[]:scenario==='missing'?[300,800,1500,2500]:[300,800]);
     assert.equal(result,['already tagged','delayed'].includes(scenario)?'done':scenario==='blocked'?'blocked':'uncertain');
   });
 }
