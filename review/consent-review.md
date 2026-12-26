@@ -38,3 +38,17 @@ The lead object requires first_name. Optional string fields are last_name, phone
 The checked wrapper calls the original resource RPC once with marketing permission false. A new person's ID is associated with its pending request inside the transaction. Permission can become true only on verified mailbox confirmation for that profile. Prior false profiles are held for independent review, including previously unchecked downloads. Reconcile any withdrawal through marketing_blocks before sending. Legacy clients that still call the old RPCs with true bypass the new flow. Restrict these old entry points at cutover after inventorying other callers. Do not enable general enrollment until then.
 
 For a loopback test set CONSENT_FIXTURE_SQL to a trusted schema-only file with the public persons and ebook_downloads tables and the two resource RPCs. Run node review/test-confirmation.mjs with backend dependencies and PGlite installed. The test starts Express on loopback, uses a disposable database and intercepts outbound provider calls. Do not include subscriber data, secret settings or deployed database URLs. Without the variable the lightweight fixture runs instead.
+
+## Versioned consent copy from the December 26 preview
+
+All three optional, initially unchecked boxes use the following main line.
+
+> Yes, I'd like to receive follow-up resources, wellness tips, and occasional product recommendations from 10:10 and Healthy by email.
+
+| Version | Page | Sub-line |
+| --- | --- | --- |
+| quiz-marketing-v1 | /start | Not required to get your recommendation. You can unsubscribe at any time. |
+| guide-marketing-v1 | /electrolytes | Not required to get the guide. You can unsubscribe at any time. |
+| ebook-marketing-v1 | /ebook | Not required to get the e-book. You can unsubscribe at any time. |
+
+Keep the monthly Wellness Letter separate. Version future material wording changes. A 202 acknowledges receipt only. Preserve individual UTM fields while removing query strings and fragments from landing_page and referrer. Ensure the backup CRM has no independent path to marketing consent. If enabling the feature without a valid approved base URL, fail the build before publishing. Keep the default flag off until cutover.
