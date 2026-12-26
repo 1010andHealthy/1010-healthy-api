@@ -1,6 +1,6 @@
 // Only the confirmed callback can request creation. Never subscribe via a form.
 const tags = new Map([['guide',24975072],['ebook',27822899],['quiz',27822900]]);
-async function processRequest(email,source,{env=process.env,http=fetch,confirmedNew=false}={}) {
+async function processRequest(email,source,{env=process.env,http=fetch,confirmedNew=false,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   if (env.CONSENT_TAGGING_ENABLED!=='true') return 'disabled';
   const key=env.KIT_V4_API_KEY, role=env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key || !role || !env.SUPABASE_URL?.startsWith('https://')) return 'unavailable';
@@ -38,7 +38,13 @@ async function processRequest(email,source,{env=process.env,http=fetch,confirmed
         body:JSON.stringify({email_address:email,state:'active'})});
       if (![200,201].includes(response.status)) throw Error();
       const created=(await response.json()).subscriber;
-      user=await lookup();
+      if (!Number.isSafeInteger(created?.id) || created.id<=0) throw Error();
+      // Kit search can lag a successful creation. Retry only empty reads, never writes.
+      for (const delay of [0,300,800,1500,2500]) {
+        if (delay) await wait(delay);
+        user=await lookup();
+        if (user!=='new') break;
+      }
       if (user==='blocked') return await guard('suppress');
       if (typeof user==='string' || user.id!==created?.id) throw Error();
       if (await guard('check')!=='busy') throw Error();
