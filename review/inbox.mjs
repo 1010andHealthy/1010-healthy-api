@@ -8,12 +8,12 @@ import worker from '../consent-guard.js';
 const env={...process.env,SUPABASE_URL:'https://local.invalid',SUPABASE_SERVICE_ROLE_KEY:'local',
   EMAIL_CONFIRMATION_ENABLED:'true',CONSENT_TAGGING_ENABLED:'true',
   CONFIRMATION_FROM:'10:10 and Healthy <brandon@1010andhealthy.com>',
-  CONFIRMATION_ORIGIN:'https://consent-inbox-test-staging.up.railway.app'};
+  CONFIRMATION_ORIGIN:'https://consent-recheck-staging.up.railway.app'};
 const email=env.CONSENT_TEST_INBOXES;
 function requireSafe(condition){if(!condition)throw Error('held')}
 async function run(){
- requireSafe(env.RAILWAY_ENVIRONMENT_NAME==='staging' && env.RAILWAY_SERVICE_ID==='d473d6d0-b185-4192-994a-26c8b9bacdac');
- requireSafe(email && createHash('sha256').update(email).digest('hex')==='ce5f3252803762569d552fd33f2f6d94bbc6e45e8f22fdb5d5c4cf17602e02fe');
+ requireSafe(env.RAILWAY_ENVIRONMENT_NAME==='staging' && env.RAILWAY_SERVICE_ID==='5f884d64-9b28-4bca-936c-5cc6c31dde7f');
+ requireSafe(email && createHash('sha256').update(email).digest('hex')==='4ef3db45f053cb3a5ded07eaba01b802c6b96f2f9d4fb870de88cfc2717b1d7c');
  for(const k of ['KIT_V4_API_KEY','RESEND_API_KEY']){
   if(!env[k]||env[k].includes('${{')){console.log(k,'unresolved');throw Error()}
  }
@@ -37,7 +37,7 @@ async function run(){
    }
    if(u.origin==='https://api.resend.com'){
      requireSafe(!sent && u.pathname==='/emails' && b.to.length===1 && b.to[0]===email);
-     opts.headers['Idempotency-Key']='consent-inbox-staging-single-20261226-v1';
+     opts.headers['Idempotency-Key']='consent-inbox-staging-single-20261226-v2';
      sent=true;
    }else{
      requireSafe(u.origin==='https://api.kit.com');
@@ -51,6 +51,10 @@ async function run(){
      const s=(await r.clone().json()).subscriber;
      requireSafe(s.email_address.toLowerCase()===email&&s.state==='active'&&Number.isSafeInteger(s.id));
      createdId=s.id;
+   }
+   if(createdId && r.ok && opts.method!=='POST' && u.hostname==='api.kit.com'){
+     const rows=(await r.clone().json()).subscribers;
+     console.log('post-create lookup',rows?.length===0?'empty':rows?.length===1&&rows[0].id===createdId&&rows[0].state==='active'&&Array.isArray(rows[0].tags)?'matched':'review');
    }
    return r;
  };
