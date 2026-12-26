@@ -8,12 +8,12 @@ import worker from '../consent-guard.js';
 const env={...process.env,SUPABASE_URL:'https://local.invalid',SUPABASE_SERVICE_ROLE_KEY:'local',
   EMAIL_CONFIRMATION_ENABLED:'true',CONSENT_TAGGING_ENABLED:'true',
   CONFIRMATION_FROM:'10:10 and Healthy <brandon@1010andhealthy.com>',
-  CONFIRMATION_ORIGIN:'https://consent-recheck-staging.up.railway.app'};
+  CONFIRMATION_ORIGIN:'https://consent-idcheck-staging.up.railway.app'};
 const email=env.CONSENT_TEST_INBOXES;
 function requireSafe(condition){if(!condition)throw Error('held')}
 async function run(){
- requireSafe(env.RAILWAY_ENVIRONMENT_NAME==='staging' && env.RAILWAY_SERVICE_ID==='5f884d64-9b28-4bca-936c-5cc6c31dde7f');
- requireSafe(email && createHash('sha256').update(email).digest('hex')==='4ef3db45f053cb3a5ded07eaba01b802c6b96f2f9d4fb870de88cfc2717b1d7c');
+ requireSafe(env.RAILWAY_ENVIRONMENT_NAME==='staging' && env.RAILWAY_SERVICE_ID==='d9e453e4-136a-48c9-b264-17f79a091aa9');
+ requireSafe(email && createHash('sha256').update(email).digest('hex')==='b14753a2c6705857134efda1695760428f035419cd031f842d37eccada68bac4');
  for(const k of ['KIT_V4_API_KEY','RESEND_API_KEY']){
   if(!env[k]||env[k].includes('${{')){console.log(k,'unresolved');throw Error()}
  }
@@ -37,7 +37,7 @@ async function run(){
    }
    if(u.origin==='https://api.resend.com'){
      requireSafe(!sent && u.pathname==='/emails' && b.to.length===1 && b.to[0]===email);
-     opts.headers['Idempotency-Key']='consent-inbox-staging-single-20261226-v2';
+     opts.headers['Idempotency-Key']='consent-inbox-staging-single-20261226-v3';
      sent=true;
    }else{
      requireSafe(u.origin==='https://api.kit.com');
@@ -77,5 +77,5 @@ async function run(){
  console.log('dispatch',result);
  requireSafe(result==='accepted');
 }
-setTimeout(()=>process.exit(0),86400000).unref();
+setTimeout(()=>process.exit(0),14400000).unref();
 run().catch(()=>{console.log('staging stopped; review required');process.exit(1)});
