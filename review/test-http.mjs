@@ -14,8 +14,16 @@ export async function start(apiFetch){
   const post=async(path,body,from=origin)=>apiFetch(base+path,{
     method:'POST',redirect:'error',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify(body)});
   const preview='https://brandon-mullen-health.sintra.site';
-  const preflight=await apiFetch(base+'guide-consent',{method:'OPTIONS',headers:{Origin:preview,'Access-Control-Request-Method':'POST'}});
-  assert.equal(preflight.headers.get('access-control-allow-origin'),preview);
+  for(const from of [preview,'https://www.1010andhealthy.com']){
+    for(const source of ['quiz','guide','ebook']){
+      const preflight=await apiFetch(base+source+'-consent',{method:'OPTIONS',headers:{
+        Origin:from,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
+      assert.equal(preflight.status,204);
+      assert.equal(preflight.headers.get('access-control-allow-origin'),from);
+      assert.match(preflight.headers.get('access-control-allow-methods'),/\bPOST\b/);
+      assert.match(preflight.headers.get('access-control-allow-headers'),/\bcontent-type\b/i);
+    }
+  }
   assert.equal((await post('quiz-consent',{email:'outside@example.org',marketing_consent:true,consent_version:'quiz-marketing-v1'},preview)).status,403);
   const page=await apiFetch(base+'confirm-email');
   assert.equal(page.status,200);
