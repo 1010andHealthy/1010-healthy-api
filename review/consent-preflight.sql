@@ -19,7 +19,7 @@ select
  (select count(*) from dependencies where has_function_privilege('anon',oid,'execute')
  or has_function_privilege('authenticated',oid,'execute')) as browser_callable_legacy_rpcs,
  (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in
- ('record_quiz_consent_request','record_resource_request','consent_guard','queue_email_confirmation','record_pending_resource','email_confirmation')) as function_conflicts,
+ ('kit_suppression_sync','record_quiz_consent_request','record_resource_request','consent_guard','queue_email_confirmation','record_pending_resource','email_confirmation')) as function_conflicts,
  (select count(*) from pg_class c join pg_namespace n on c.relnamespace=n.oid
- where n.nspname='private' and c.relname in ('quiz_consent_requests','resource_consent_requests','marketing_blocks','consent_reviews','email_confirmations')) as table_conflicts,
+ where n.nspname='private' and c.relname in ('kit_sync_state','quiz_consent_requests','resource_consent_requests','marketing_blocks','consent_reviews','email_confirmations')) as table_conflicts,
  (select count(*) from pg_roles where rolname in ('anon','authenticated','service_role')) as required_roles;
