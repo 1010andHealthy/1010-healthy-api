@@ -11,6 +11,7 @@ create table public.persons(email text unique,first_name text,email_marketing_co
 email_consent_source text,lead_magnet_electrolytes boolean,lead_magnet_4_hormones boolean,id uuid default gen_random_uuid());`);
 for(const f of ['quiz-consent.sql','consent-guard.sql','email-confirmation.sql'])
  await db.exec(readFileSync(new URL(f,import.meta.url),'utf8'));
+if(staging) await db.exec(readFileSync(new URL('download-only.sql',import.meta.url),'utf8'));
 for(const role of ['anon','authenticated']){
  await db.exec('set role '+role);
  for(const s of ["select public.email_confirmation('reserve','x')","select public.queue_email_confirmation('demo@example.org','quiz',true,'quiz-marketing-v1')",'select * from private.email_confirmations'])
@@ -67,7 +68,30 @@ async function queue(email,source='quiz',marketing_consent=true){
  assert.equal(code,marketing_consent?202:200);
 }
 const click=token=>live?live.click(token):flow.confirm({body:{token}},res(),deps);
+if(staging){
+ for(const [fn,role] of [['submit_ebook_lead','anon'],['submit_electrolyte_lead','authenticated']]){
+   const address=fn+'@example.org';
+   const call=async opt=>(await db.query("select public."+fn+"('Test',$1,p_email_consent=>$2,p_landing_page=>'/page?secret=x',p_referrer=>'https://example.org/#frag') as result",[address,opt])).rows[0].result;
+   await db.exec('set role '+role);
+   assert.equal((await call(true)).error,'confirmation_required');
+   assert.equal((await call(false)).is_new,true);
+   await db.exec('reset role');
+   const row=async()=>(await db.query('select * from persons where email=$1',[address])).rows[0];
+   const person=await row();
+   assert.equal(person.email_marketing_consent,false);
+   assert(!person.interest_max2o&&!person.interest_slenderiiz&&!person.interest_weight_loss&&!person.interest_hydration);
+   const saved=(await db.query('select landing_page,referrer from ebook_downloads where person_id=$1',[person.id])).rows[0];
+   assert.deepEqual(saved,{landing_page:'/page',referrer:'https://example.org/'});
+   await db.query("update persons set email_marketing_consent=true,email_consent_at=now(),email_consent_source='kept',interest_hydration=true where id=$1",[person.id]);
+   assert.equal((await call(false)).is_duplicate,true);
+   const prior=await row();
+   assert(prior.email_marketing_consent&&prior.interest_hydration&&prior.email_consent_source==='kept');
+ }
+ console.log('PASS: both download RPCs reject direct grants, preserve prior choices, remove URL secrets and avoid inferred interests');
+}
 await db.exec('set role service_role');
+await assert.rejects(send(),/suppression sync required/);
+await db.exec("select public.kit_suppression_sync('finish',public.kit_suppression_sync('begin',null,'{}')::uuid,'{}')");
 await queue('skip@example.org','quiz',false);
 assert.equal(await send(),'empty');
 await queue('new@example.org');await queue('new@example.org');
@@ -122,6 +146,12 @@ if(live){
 assert.deepEqual(tags,['27822900','24975072','27822899']);assert.equal(created.length,1);
 await db.exec('reset role');
 assert.equal((await db.query("select count(*)::int n from private.consent_reviews where state='done'")).rows[0].n,3);
+const report=(await db.query(readFileSync(new URL('consent-funnel.sql',import.meta.url),'utf8'))).rows;
+assert.equal(report.reduce((n,r)=>n+Number(r.tag_verified_or_accepted),0),3);
+assert.equal(report.reduce((n,r)=>n+Number(r.confirmed),0),3);
+assert.equal(report.reduce((n,r)=>n+Number(r.currently_blocked),0),2);
+assert(!JSON.stringify(report).includes('@'));
+console.log('PASS: aggregate cohort report across all three sources');
 await db.exec(`insert into private.email_confirmations(email,source,requested_at,copy_version)
  select 'cap'||i||'@example.org','quiz',now(),'quiz-marketing-v1' from generate_series(1,100) i`);
 await assert.rejects(db.exec("select public.queue_email_confirmation('over@example.org','quiz',true,'quiz-marketing-v1')"),/confirmation limit/);
