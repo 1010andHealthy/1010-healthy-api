@@ -22,6 +22,8 @@ for(const key of ['goal','tags','notes','marketing_consent','phone','message'])
  await assert.rejects(record(randomUUID(),'start',{...data,[key]:'private'}),/invalid fields/);
 await db.exec('reset role');
 const real=global.fetch;
+const warn=console.warn, failures=[];
+console.warn=(...args)=>failures.push(args);
 const env=process.env;
 Object.assign(env,{CRM_INTAKE_ENABLED:'true',CRM_TEST_EMAILS:data.email,CRM_TEST_PHONES:'+13175550100',
  SUPABASE_URL:'https://db.invalid',SUPABASE_SERVICE_ROLE_KEY:'test',STRIPE_SECRET_KEY:'fake'});
@@ -45,8 +47,14 @@ try{
  const post=async(body,origin=preview)=>real(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(origin?{Origin:origin}:{})},body:JSON.stringify(body)});
  for(const Origin of [preview,'https://www.1010andhealthy.com']){
    const r=await real(endpoint,{method:'OPTIONS',headers:{Origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
+   assert.equal(r.headers.get('access-control-allow-methods'),'POST,OPTIONS');
+   assert.equal(r.headers.get('access-control-allow-headers'),'Content-Type');
    assert.equal(r.status,204);assert.equal(r.headers.get('access-control-allow-origin'),Origin);
  }
+ const blocked=await real(endpoint,{method:'OPTIONS',headers:{Origin:'https://blocked.invalid','Access-Control-Request-Method':'POST'}});
+ assert.equal(blocked.status,403);
+ assert.equal(blocked.headers.get('access-control-allow-origin'),null);
+ assert.equal((await post({form:'private',message:'sensitive'})).status,400);
  const quiz={...data,form:'start',request_id:randomUUID()};
  assert.equal((await post(quiz,null)).status,403);
  assert.equal((await post({...quiz,goal:'private'})).status,400);
@@ -77,7 +85,17 @@ try{
  assert(await move('working','closed'));assert.equal((await queue()).length,1);
  for(let i=0;i<9;i++)assert.equal((await post({...contact,request_id:randomUUID(),message:'Synthetic '+i})).status,202);
  assert.equal((await post({...contact,request_id:randomUUID(),message:'One over'})).status,429);
+ assert.deepEqual(failures.map(([line])=>JSON.parse(line).status),[403,400,403,400,413,503,409,429]);
+ for(const args of failures){
+   assert.equal(args.length,1);
+   const event=JSON.parse(args[0]);
+   assert.deepEqual(Object.keys(event),['event','method','funnel','status']);
+   assert.equal(event.event,'inquiry_failure');
+   assert(['POST','OPTIONS'].includes(event.method));
+   assert(['unknown','start','contact'].includes(event.funnel));
+ }
+ console.log('PASS: redacted failure logs and restricted preflight');
  console.log('PASS: four forms, permissions, CORS, lost reply, deduplication, conflict, limits and operator queue');
 }finally{
- express.application.listen=listen;global.fetch=real;server?.close();await db.close();
+ console.warn=warn;express.application.listen=listen;global.fetch=real;server?.close();await db.close();
 }
