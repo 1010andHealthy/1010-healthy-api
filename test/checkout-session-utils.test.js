@@ -24,7 +24,7 @@ test('returns null when no physical shipping address is collected',()=>{
 
 function backend(session){
  const handlers=new Map();
- const app={use(){},get(route,handler){handlers.set(route,handler)},post(route,...fns){handlers.set(route,fns.at(-1))},listen(_port,cb){cb?.()}};
+ const app={options(){},use(){},get(route,handler){handlers.set(route,handler)},post(route,...fns){handlers.set(route,fns.at(-1))},listen(_port,cb){cb?.()}};
  function express(){return app}
  express.json=()=>()=>{};
  express.raw=()=>()=>{};
