@@ -59,8 +59,10 @@ async function processRequest(email,source,{env=process.env,http=fetch,confirmed
       if (current.pagination?.has_next_page!==false || !Array.isArray(current.tags) ||
           !current.tags.every(t=>Number.isSafeInteger(t.id))) throw Error();
       user.tags=current.tags;
-      if (await guard('check')!=='busy') throw Error();
     }
+    const finalState=await guard('recheck');
+    if (finalState==='blocked') return 'blocked';
+    if (finalState!=='eligible') throw Error();
     if (!user.tags.some(t=>t.id===tag)) {
       const r=await http(kit+'tags/'+tag+'/subscribers/'+user.id,{...options(),method:'POST',headers});
       if (![200,201,204].includes(r.status)) throw Error();
