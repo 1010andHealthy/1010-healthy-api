@@ -58,3 +58,37 @@ test('out-of-scope queued email never reaches Kit or Resend',async()=>{
    CONFIRMATION_ORIGIN:'https://example.org',CONSENT_TEST_INBOXES:'test@example.org'},http}),'held');
  assert.deepEqual(calls,['https://mock.invalid/rest/v1/rpc/email_confirmation']);
 });
+
+const settings={...env,CONFIRMATION_SENDER_ENABLED:'true',CONSENT_TEST_INBOXES:'a@example.org',
+ RESEND_API_KEY:'fake',CONFIRMATION_FROM:'test@example.org',CONFIRMATION_ORIGIN:'https://test.invalid'};
+test('sender disabled by default and refuses incomplete configuration before reserve',async()=>{
+ let calls=0;
+ const send=async()=>{calls++;return 'empty'};
+ assert.equal((await flow.runBatch({env,send})).status,'disabled');
+ for(const k of Object.keys(settings).filter(k=>k!=='CONFIRMATION_SENDER_ENABLED')){
+   await assert.rejects(flow.runBatch({env:{...settings,[k]:''},send}));
+ }
+ assert.equal(calls,0);
+});
+test('sender processes held and accepted results then exits at empty',async()=>{
+ const states=['held','accepted','empty'];
+ assert.deepEqual(await flow.runBatch({env:settings,send:async()=>states.shift()}),{status:'empty',accepted:1,held:1});
+});
+test('sender has bounded batches and never retries uncertain sends',async()=>{
+ let calls=0;
+ assert.equal((await flow.runBatch({env:settings,send:async()=>{calls++;return 'accepted'}})).status,'batch_limit');
+ assert.equal(calls,10);
+ await assert.rejects(flow.runBatch({env:settings,send:async()=>{calls++;throw Error()}}));
+ assert.equal(calls,11);
+});
+test('withdrawal during Kit lookup holds the email before delivery',async()=>{
+ const actions=[];
+ const http=async(url,opts)=>{
+   if(url.startsWith('https://api.kit.com/'))return {ok:true,json:()=>({subscribers:[],pagination:{has_next_page:false}})};
+   assert.ok(url.endsWith('/email_confirmation'));
+   const {p_action}=JSON.parse(opts.body);actions.push(p_action);
+   return {ok:true,json:()=>p_action==='reserve'?{email:'a@example.org',source:'quiz'}:{}};
+ };
+ assert.equal(await flow.dispatch({env:settings,http}),'held');
+ assert.deepEqual(actions,['reserve','inspect']);
+});
