@@ -37,6 +37,15 @@ app.use(cors({
 
 // ─── BODY PARSING ────────────────────────────────────────────────────────────
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleWebhook);
+// A bounded, test-only inbox. Never send the original request to a fallback.
+app.post('/api/site-inquiry',(req,res,next)=>{
+  if(!req.headers.origin || !allowedOrigins.includes(req.headers.origin))return res.sendStatus(403);
+  if(!req.is('application/json'))return res.sendStatus(415);
+  express.json({limit:'12kb',inflate:false})(req,res,err=>{
+    if(err)return res.sendStatus(err.status===413?413:400);
+    next();
+  });
+},(req,res)=>require('./crm-intake').intake(req,res));
 app.use(express.json());
 app.post('/api/quiz-consent', (req, res) => require('./quiz-consent')(req, res));
 
