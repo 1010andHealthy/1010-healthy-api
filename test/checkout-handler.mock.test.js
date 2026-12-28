@@ -21,6 +21,7 @@ const priceCents = new Map([
 function harness({ paidSession = null, crmStatus = 204, crmConfigured = true, priceOverrides = {}, geocoding = 'local', couponValid = true, babyCouponValid = true, babyPromoActive = true, babyTimesRedeemed = 0, swimCouponValid = true, swimPromoActive = true, holidayCouponValid = true, connieCouponValid = true, conniePromoActive = true, connie30CouponValid = true, connie30PromoActive = true, nowISO = '2026-10-20T12:00:00-04:00' } = {}) {
   const routes = new Map();
   const app = {
+    options() {},
     use() {},
     post(path, ...handlers) { routes.set(path, handlers.at(-1)); },
     get(path, handler) { routes.set(path, handler); },
