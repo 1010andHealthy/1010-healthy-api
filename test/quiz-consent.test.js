@@ -33,12 +33,12 @@ test('database failure cannot claim success',async t=>assert.equal((await run(t,
 
 const processRequest=require('../consent-guard');
 const env={CONSENT_TEST_INBOXES:"demo@example.org",CONSENT_TAGGING_ENABLED:'true',KIT_V4_API_KEY:'test',SUPABASE_SERVICE_ROLE_KEY:'role',SUPABASE_URL:'https://mock.invalid'};
-async function simulate({state='active',source='quiz',status='ready',claim='claimed',tags=[],fail=false,duplicate=false,lookup=true}={}){
+async function simulate({state='active',source='quiz',status='ready',claim='claimed',recheck='eligible',tags=[],fail=false,duplicate=false,lookup=true}={}){
   const calls=[];
   const http=async(url,config)=>{
     if(url.startsWith(env.SUPABASE_URL+'/')){
       const a=JSON.parse(config.body).p_action;calls.push(a);
-      return {ok:true,json:()=>({check:status,claim,suppress:'blocked'}[a]||a)};
+      return {ok:true,json:()=>({check:status,claim,recheck,suppress:'blocked'}[a]||a)};
     }
     if(config.method==='POST'){
       calls.push(url);if(fail)throw Error();return {status:201};
@@ -60,10 +60,10 @@ for(const status of ['blocked','done','pending','uncertain','busy']){
  test(status+' prevents Kit access',async()=>assert.deepEqual((await simulate({status})).calls,['check']));
 }
 for(const [source,id] of [['guide',24975072],['ebook',27822899],['quiz',27822900]]){
- test(source+' only applies its source tag',async()=>assert.deepEqual((await simulate({source})).calls,['check','lookup','claim','https://api.kit.com/v4/tags/'+id+'/subscribers/9','done']));
+ test(source+' only applies its source tag',async()=>assert.deepEqual((await simulate({source})).calls,['check','lookup','claim','recheck','https://api.kit.com/v4/tags/'+id+'/subscribers/9','done']));
 }
 test('disabled by default',async()=>assert.equal(await processRequest(sample.email,'quiz',{env:{}}),'disabled'));
-test('existing tag is not re-applied',async()=>assert.deepEqual((await simulate({tags:[{id:27822900}]})).calls,['check','lookup','claim','done']));
+test('existing tag is not re-applied',async()=>assert.deepEqual((await simulate({tags:[{id:27822900}]})).calls,['check','lookup','claim','recheck','done']));
 test('suppression between lookup and claim wins',async()=>assert.deepEqual((await simulate({claim:'blocked'})).calls,['check','lookup','claim']));
 test('ambiguous lookup stops',async()=>assert.equal((await simulate({duplicate:true})).result,'review'));
 test('failed lookup stops',async()=>assert.equal((await simulate({lookup:false})).result,'unavailable'));
@@ -96,7 +96,8 @@ for (const scenario of ['delayed','missing','blocked','wrong id','already tagged
       if(url.startsWith(env.SUPABASE_URL+'/')){
         const action=JSON.parse(opts.body).p_action;
         if(action==='claim'){claimed=true;return reply('claimed');}
-        if(action==='check')return reply(!claimed?'ready':scenario==='revoked'?'blocked':'busy');
+        if(action==='check')return reply(!claimed?'ready':'busy');
+        if(action==='recheck')return reply(scenario==='revoked'?'pending':'eligible');
         return reply(action==='suppress'?'blocked':action);
       }
       if(opts.method==='POST'){
@@ -138,5 +139,12 @@ for (const source of ['guide','ebook']) {
     const lead={first_name:'Demo',landing_page:'/electrolytes#secret',referrer:'https://user:password@example.org/path'};
     const r=await run(t,{...sample,consent_version:source+'-marketing-v1',lead},true,true,source);
     assert.deepEqual(r.calls[0][1].p_lead,{first_name:'Demo',landing_page:'/electrolytes'});
+  });
+}
+for(const recheck of ['pending','blocked','busy','done']){
+  test('existing Kit subscriber cannot be tagged on final '+recheck,async()=>{
+    const r=await simulate({recheck});
+    assert.deepEqual(r.calls,['check','lookup','claim','recheck',...(recheck==='blocked'?[]:['uncertain'])]);
+    assert.equal(r.result,recheck==='blocked'?'blocked':'uncertain');
   });
 }
