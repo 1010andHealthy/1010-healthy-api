@@ -27,8 +27,14 @@ await db.exec("insert into persons values('demo@example.org',false,now()-interva
 await step('claim','pending');
 await db.exec('update persons set email_marketing_consent=true;set role service_role;');
 await step('check','ready');
+await step('recheck','pending');
 await step('claim','claimed');
 await step('claim','busy');
+await step('recheck','eligible');
+await db.exec("reset role; update persons set email_marketing_consent=false;set role service_role;");
+await step('recheck','pending');
+await db.exec("reset role; update persons set email_marketing_consent=true;set role service_role;");
+await step('recheck','eligible');
 await step('done','done');
 await db.exec(req);
 await step('claim','done');
