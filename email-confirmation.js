@@ -39,6 +39,9 @@ async function dispatch({env=process.env,http=fetch}={}){
   const next=await inspect(env,http,'reserve',digest);
   if(next===null) return 'empty';
   if(!next) return 'held';
+  // A block or withdrawal can arrive while Kit is being queried.
+  const current=await rpc(env,http,'email_confirmation',{p_action:'inspect',p_hash:digest});
+  if (current?.email!==next.email || current.source!==next.source) return 'held';
   const response=await http('https://api.resend.com/emails',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
     headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'confirm-'+digest},
@@ -92,13 +95,25 @@ async function confirm(req,res,{env=process.env,http=fetch}={}){
     return res.sendStatus(result==='done'?200:202);
   }catch{return res.sendStatus(503);}
 }
-module.exports={dispatch,page,confirm};
+// Scheduler has an independent kill switch. Never run on web-server startup.
+async function runBatch({env=process.env,send=dispatch}={}) {
+  const counts={accepted:0,held:0};
+  if (env.CONFIRMATION_SENDER_ENABLED!=='true') return {...counts,status:'disabled'};
+  if (!enabled(env) || !env.RESEND_API_KEY || !env.CONFIRMATION_FROM ||
+      !env.CONSENT_TEST_INBOXES?.trim() || !env.CONFIRMATION_ORIGIN ||
+      new URL(env.CONFIRMATION_ORIGIN).origin!==env.CONFIRMATION_ORIGIN ||
+      !env.CONFIRMATION_ORIGIN.startsWith('https://')) throw Error('invalid sender configuration');
+  for(let i=0;i<10;i++){
+    const state=await send({env});
+    if(state==='empty')return {...counts,status:'empty'};
+    if(state!=='accepted' && state!=='held')throw Error('unexpected sender state');
+    counts[state]++;
+  }
+  return {...counts,status:'batch_limit'};
+}
+module.exports={dispatch,page,confirm,runBatch};
 if(require.main===module){
-  (async()=>{
-    for(let i=0;i<10;i++){
-      const state=await dispatch();
-      console.log(state);
-      if(state==='empty'||state==='disabled')break;
-    }
-  })().catch(()=>{console.error('confirmation_dispatch_needs_review');process.exitCode=1;});
+  runBatch().then(result=>console.log(JSON.stringify(result))).catch(()=>{
+    console.error('confirmation_dispatch_needs_review');process.exitCode=1;
+  });
 }
