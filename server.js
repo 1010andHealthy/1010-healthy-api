@@ -26,6 +26,30 @@ app.post('/api/confirm-email', (req,res,next)=>{
   next();
 },express.json({limit:'2kb'}),(req,res)=>require('./email-confirmation').confirm(req,res));
 
+// Keep inquiry errors and CORS isolated from checkout and the other routes.
+const inquiryPath='/api/site-inquiry';
+function inquiryOrigin(req,res,next){
+  res.set('Cache-Control','no-store');
+  res.on('finish',()=>{
+    if(res.statusCode<400)return;
+    const form=req.body?.form;
+    const funnel=['start','shop-quiz','contact','order-text'].includes(form)?form:'unknown';
+    console.warn(JSON.stringify({event:'inquiry_failure',method:req.method,funnel,status:res.statusCode}));
+  });
+  if(!allowedOrigins.includes(req.headers.origin))return res.sendStatus(403);
+  next();
+}
+const inquiryCors=cors({origin:allowedOrigins,methods:['POST','OPTIONS'],allowedHeaders:['Content-Type']});
+app.options(inquiryPath,inquiryOrigin,inquiryCors);
+// A bounded, test-only inbox. Never send the original request to a fallback.
+app.post(inquiryPath,inquiryOrigin,inquiryCors,(req,res,next)=>{
+  if(!req.is('application/json'))return res.sendStatus(415);
+  express.json({limit:'12kb',inflate:false})(req,res,err=>{
+    if(err)return res.sendStatus(err.status===413?413:400);
+    next();
+  });
+},(req,res)=>require('./crm-intake').intake(req,res));
+
 app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
@@ -37,15 +61,6 @@ app.use(cors({
 
 // ─── BODY PARSING ────────────────────────────────────────────────────────────
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleWebhook);
-// A bounded, test-only inbox. Never send the original request to a fallback.
-app.post('/api/site-inquiry',(req,res,next)=>{
-  if(!req.headers.origin || !allowedOrigins.includes(req.headers.origin))return res.sendStatus(403);
-  if(!req.is('application/json'))return res.sendStatus(415);
-  express.json({limit:'12kb',inflate:false})(req,res,err=>{
-    if(err)return res.sendStatus(err.status===413?413:400);
-    next();
-  });
-},(req,res)=>require('./crm-intake').intake(req,res));
 app.use(express.json());
 app.post('/api/quiz-consent', (req, res) => require('./quiz-consent')(req, res));
 
