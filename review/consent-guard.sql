@@ -41,6 +41,55 @@ create table private.consent_reviews (
 alter table private.consent_reviews enable row level security;
 revoke all on private.consent_reviews from public, anon, authenticated;
 
+-- One checkpoint, no raw provider payloads. Partial runs can only add blocks.
+create table private.kit_sync_state (
+ singleton boolean primary key default true check(singleton),
+ run_id uuid, started_at timestamptz, last_complete_start timestamptz
+);
+alter table private.kit_sync_state enable row level security;
+revoke all on private.kit_sync_state from public,anon,authenticated;
+insert into private.kit_sync_state default values;
+
+create function private.kit_sync_current() returns boolean language sql stable
+ set search_path='' as $$
+ select exists(select 1 from private.kit_sync_state
+   where last_complete_start between now()-interval '30 minutes' and now())
+$$;
+revoke all on function private.kit_sync_current() from public,anon,authenticated;
+
+create function public.kit_suppression_sync(p_action text,p_run uuid,p_emails text[])
+returns text language plpgsql security definer set search_path='' as $$
+declare s private.kit_sync_state%rowtype; e text; new_run uuid;
+begin
+ select * into strict s from private.kit_sync_state where singleton for update;
+ if p_action='begin' then
+   if s.run_id is not null and s.started_at>now()-interval '10 minutes' then return 'busy'; end if;
+   new_run:=gen_random_uuid();
+   update private.kit_sync_state set run_id=new_run,started_at=now() where singleton;
+   return new_run::text;
+ end if;
+ if p_run is null or s.run_id is distinct from p_run or s.started_at<=now()-interval '10 minutes'
+   then raise exception 'invalid run'; end if;
+ if p_action='block' then
+   if p_emails is null or cardinality(p_emails) not between 1 and 250 then raise exception 'invalid batch'; end if;
+   for e in select distinct lower(btrim(x)) from unnest(p_emails) x order by 1 loop
+     if e is null or length(e)>254 or e !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+       then raise exception 'invalid address'; end if;
+     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(e,0));
+     insert into private.marketing_blocks(email) values(e) on conflict do nothing;
+     update private.consent_reviews set state='blocked' where email=e and state not in ('done','blocked');
+   end loop;
+   return 'blocked';
+ elsif p_action='finish' then
+   update private.kit_sync_state set last_complete_start=started_at,run_id=null where singleton;
+   return 'complete';
+ end if;
+ raise exception 'invalid sync action';
+end;
+$$;
+revoke all on function public.kit_suppression_sync(text,uuid,text[]) from public,anon,authenticated;
+grant execute on function public.kit_suppression_sync(text,uuid,text[]) to service_role;
+
 create function public.consent_guard(p_email text,p_source text,p_action text)
 returns text language plpgsql security definer set search_path='' as $$
 declare
@@ -75,6 +124,7 @@ begin
     end if;
     return p_action;
   end if;
+  if not private.kit_sync_current() then return 'pending'; end if;
   -- A claim serializes writes. It does not guarantee consent is still valid.
   if p_action='recheck' then
     if r.state<>'claimed' then return 'pending'; end if;
