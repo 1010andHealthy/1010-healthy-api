@@ -75,7 +75,10 @@ begin
     end if;
     return p_action;
   end if;
-  if r.state<>'ready' then return 'busy'; end if;
+  -- A claim serializes writes. It does not guarantee consent is still valid.
+  if p_action='recheck' then
+    if r.state<>'claimed' then return 'pending'; end if;
+  elsif r.state<>'ready' then return 'busy'; end if;
   if p_source='quiz' then
     eligible := exists(select 1 from private.quiz_consent_requests where email=e
       and state='pending_review' and requested_at=r.requested_at);
@@ -89,6 +92,7 @@ begin
       when 'ebook' then lead_magnet_4_hormones is true else true end)
     into eligible from public.persons where lower(btrim(email))=e;
   if eligible is not true then return 'pending'; end if;
+  if p_action='recheck' then return 'eligible'; end if;
   if p_action='claim' then
     update private.consent_reviews set state='claimed' where email=e and source=p_source;
     return 'claimed';
