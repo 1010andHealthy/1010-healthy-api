@@ -88,6 +88,8 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare c private.email_confirmations%rowtype; eligible boolean; result jsonb;
 begin
   if p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then return null; end if;
+  -- Keep pending links unconsumed while suppression data is stale.
+  if not private.kit_sync_current() then raise exception 'suppression sync required'; end if;
   if p_action='reserve' then
     select * into c from private.email_confirmations where issued_at is null
       and requested_at>now()-interval '1 hour' order by requested_at limit 1 for update skip locked;
