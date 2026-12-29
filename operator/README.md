@@ -1,0 +1,23 @@
+# 10:10 and Healthy • private operator inbox
+
+Staging-only review package. Separate service and browser origin from the public store. No website assets, customer messaging, CRM imports, payment code or marketing enrollment. No default users, sign-up, recovery link or browser-side Supabase keys. A single running instance keeps opaque sessions in memory. Restarting the process requires another login.
+
+## Local verification
+
+Use Node 24 in this directory. Run npm ci --ignore-scripts, node test-startup.mjs, npm test and CHROMIUM_PATH=/path/to/chromium node test-browser.mjs. Run node review/check-release.mjs separately from the repository root in the existing disposable backend test checkout. Use the review branch versions of the SQL files.
+
+The operator tests use synthetic identities, a fake Auth provider, local Express, and PGlite with minimal auth.users and auth.sessions fixtures. The SQL role, queries, state transitions and authorization checks execute in the local database. These tests do not validate a hosted Supabase login, live MFA, a remote pg connection or a built Docker image. Never run fixture.mjs against real data.
+
+## Staging prerequisites
+
+1. Use an isolated Supabase staging project with no production access. Keep private and inquiry_ops outside exposed schemas. As a trusted owner, confirm auth.sessions has id, user_id and not_after. Apply review/site-inquiries.sql, review/operator-access.sql, then operator/gateway.sql once in that order in a fresh database. The gateway supersedes the earlier authenticated schema grants. Only the gateway role may call the workflow routines apart from the owner. The operator identity comes from the Auth service. No browser-supplied database claims are accepted.
+2. Have an administrator provision a dedicated operator_app login with NOINHERIT, no superuser, create, replication, role administration or RLS bypass rights. Grant only database connect and membership in inquiry_gateway. Store its unique password in service secrets. Do not use an owner credential or service-role key. Verify no inherited direct access to customer tables, private schema, other applications or sensitive RPCs. The gateway uses transaction-local role and claims. Restrict direct database network access and validate the TLS certificate chain.
+3. Disable public signup. Provision a verified test user through trusted administration, enroll exactly one authenticator-app factor using a trusted separate enrollment flow, and enable only that verified user UUID in private.inquiry_operators. No password or MFA secret belongs in the repository or chat. No self-enrollment from the operator UI.
+4. Use the operator directory as the Docker build context in a new private service within the designated staging environment. Put an HTTPS identity-aware access gate in front, restrict ingress to that gate, require rate limits there, disable credential/body logging, verify Host preservation and avoid public direct service access. Use one replica and no shared production variables. Require Node 24. Do not replace the existing one-shot test service. Do not deploy without separate approval.
+5. Configure OPERATOR_ENABLED=staging-only, OPERATOR_ORIGIN (exact private HTTPS origin), OPERATOR_SUPABASE_URL (isolated project), OPERATOR_PUBLISHABLE_KEY, OPERATOR_DB_HOST (db.<project-ref>.supabase.co), OPERATOR_DB_USER=operator_app and OPERATOR_DB_PASSWORD. Use the direct TLS endpoint on port 5432 with the correct CA and compatible networking. No pooler configuration is included. Railway supplies project, environment and port. Do not place any configuration in frontend code.
+
+## Acceptance and offboarding
+
+Test a password and six-digit TOTP, invalid codes, disabled users, expired sessions and two simultaneous claims in hosted staging. A verified email and MFA alone are insufficient. Check that queued items omit names and emails, only the claimant sees the message, and activity shows claim, view, release, recovery, closure and reopening. Closing is a manual workflow action and does not send or prove a reply. Check logout, Back, cookies and idle behavior on a real phone. Sign out on shared devices.
+
+The gateway enforces 10 minutes of inactivity and a maximum 30 minutes or earlier token expiry. It does not refresh operator privileges. Every workflow query checks registration and the Auth session. Disable an operator in the private register immediately and revoke their Auth sessions during offboarding. Previously viewed content cannot be recalled. Use recover only for disabled or removed claimants. On an outage keep the gateway offline, revoke the dedicated login if needed and preserve all request and audit data. Review retention and incident handling before any real users or data.
