@@ -10,6 +10,7 @@ const jobs=[
  ['Synthetic help and follow-up',['review/test-help-stage.mjs']],
  ['Website origin restrictions',['review/test-storefront.mjs']],
  ['Inquiry queue',['review/test-inquiries.mjs']],
+ ['Private operator access',['review/test-operator.mjs']],
  ['Email confirmation',['review/test-confirmation.mjs']],
  ['Marketing suppression',['review/test-guard.mjs']],
  ['Quiz consent',['review/test-quiz-db.mjs']]
