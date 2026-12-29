@@ -7,7 +7,7 @@ if(e.RAILWAY_PROJECT_ID!=='f2a9e287-7f8b-4b3a-b3fe-8837469589a6'||
    e.OPERATOR_ENABLED!=='staging-only'||e.RAILWAY_ENVIRONMENT_NAME!=='staging'||
    !/^https:\/\/[a-z0-9.-]+$/.test(origin)||new URL(origin).origin!==origin||
    /(^|\.)(1010andhealthy\.com|sintra\.site)$/.test(new URL(origin).hostname)||
-   !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base)||
+   base!=='https://ozonimlfijsloubmmpzv.supabase.co'||
    !e.OPERATOR_PUBLISHABLE_KEY?.startsWith('sb_publishable_')||!e.OPERATOR_DB_PASSWORD||
    e.OPERATOR_DB_HOST!=='db.'+new URL(base).hostname||e.OPERATOR_DB_USER!=='operator_app'||
    Object.keys(e).some(k=>/^(SUPABASE_SERVICE|STRIPE_|KIT_|RESEND_|DATABASE_URL|PGPASSWORD|PGHOST)/.test(k)))
