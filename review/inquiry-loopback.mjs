@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const db=new PGlite();
 await db.exec('create role anon;create role authenticated;create role service_role;');
 await db.exec(readFileSync(new URL('site-inquiries.sql',import.meta.url),'utf8'));
-Object.assign(process.env,{CRM_INTAKE_ENABLED:'true',CRM_TEST_EMAILS:'demo@example.org',
+Object.assign(process.env,{NODE_ENV:'test',CRM_INTAKE_ENABLED:'true',CRM_TEST_EMAILS:'demo@example.org',
  CRM_TEST_PHONES:'+13175550100',SUPABASE_URL:'https://db.invalid',
  SUPABASE_SERVICE_ROLE_KEY:'fake',STRIPE_SECRET_KEY:'fake',RESEND_API_KEY:''});
 let api, lose=true;
