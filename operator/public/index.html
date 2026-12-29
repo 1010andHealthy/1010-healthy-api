@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Private inbox | 10:10 and Healthy</title>
+<link rel="stylesheet" href="/style.css">
+<main>
+<header><strong>10:10 and Healthy</strong><span>Private staging</span></header>
+<h1>Customer inquiries</h1>
+<p role="status" id="notice"></p>
+<form id="login" method="post">
+<label>Email<input type="email" id="email" autocomplete="username" required></label>
+<label>Password<input type="password" id="password" autocomplete="current-password" required></label>
+<label>Authenticator code<input id="code" type="text" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+<button>Sign in</button>
+</form>
+<section id="desk" hidden>
+<nav><button id="open">Open</button><button id="closed">Closed</button><button id="logout">Sign out</button></nav>
+<p>Claim a request before viewing it. A request for help gives no permission to send marketing emails.</p>
+<div id="list"></div>
+<section id="detail" hidden tabindex="-1"></section>
+</section>
+</main>
+<script src="/app.js"></script>
+</html>
