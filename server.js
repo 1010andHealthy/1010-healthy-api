@@ -28,6 +28,14 @@ app.post('/api/confirm-email', (req,res,next)=>{
 
 // Keep inquiry errors and CORS isolated from checkout and the other routes.
 const inquiryPath='/api/site-inquiry';
+const intakeOrigins=['https://www.1010andhealthy.com'];
+if(process.env.NODE_ENV==='test' && !process.env.RAILWAY_PROJECT_ID)
+  intakeOrigins.push('http://localhost:3000');
+function requireStorefront(req,res,next){
+  res.set('Cache-Control','no-store');
+  if(!intakeOrigins.includes(req.headers.origin))return res.sendStatus(403);
+  next();
+}
 function inquiryOrigin(req,res,next){
   res.set('Cache-Control','no-store');
   res.on('finish',()=>{
@@ -36,10 +44,9 @@ function inquiryOrigin(req,res,next){
     const funnel=['start','shop-quiz','contact','order-text'].includes(form)?form:'unknown';
     console.warn(JSON.stringify({event:'inquiry_failure',method:req.method,funnel,status:res.statusCode}));
   });
-  if(!allowedOrigins.includes(req.headers.origin))return res.sendStatus(403);
-  next();
+  requireStorefront(req,res,next);
 }
-const inquiryCors=cors({origin:allowedOrigins,methods:['POST','OPTIONS'],allowedHeaders:['Content-Type']});
+const inquiryCors=cors({origin:intakeOrigins,methods:['POST','OPTIONS'],allowedHeaders:['Content-Type']});
 app.options(inquiryPath,inquiryOrigin,inquiryCors);
 // A bounded, test-only inbox. Never send the original request to a fallback.
 app.post(inquiryPath,inquiryOrigin,inquiryCors,(req,res,next)=>{
@@ -49,6 +56,19 @@ app.post(inquiryPath,inquiryOrigin,inquiryCors,(req,res,next)=>{
     next();
   });
 },(req,res)=>require('./crm-intake').intake(req,res));
+
+// Apply the exact same host boundary before general storefront CORS.
+for(const source of ['quiz','guide','ebook']){
+  const path='/api/'+source+'-consent';
+  app.options(path,requireStorefront,inquiryCors);
+  app.post(path,requireStorefront,inquiryCors,(req,res,next)=>{
+    if(!req.is('application/json'))return res.sendStatus(415);
+    express.json({limit:'32kb',inflate:false})(req,res,err=>{
+      if(err)return res.sendStatus(err.status===413?413:400);
+      next();
+    });
+  },(req,res)=>require('./quiz-consent')(req,res,source));
+}
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -62,12 +82,6 @@ app.use(cors({
 // ─── BODY PARSING ────────────────────────────────────────────────────────────
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleWebhook);
 app.use(express.json());
-app.post('/api/quiz-consent', (req, res) => require('./quiz-consent')(req, res));
-
-for (const source of ['guide','ebook']) {
-  app.post('/api/'+source+'-consent', (req,res) => require('./quiz-consent')(req,res,source));
-}
-
 // ─── HEALTH CHECK ────────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: '10:10 and Healthy API', checkout_revision: 'slenderiiz-holiday-v1', fulfillment_revision: 'noni-sachets-v1', attribution_revision: 'wellness-letter-utm-v2', crm_configured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY), timestamp: new Date().toISOString() });
