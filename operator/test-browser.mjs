@@ -1,0 +1,32 @@
+import {fixture} from './fixture.mjs';
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+const server=createServer();
+server.listen(0,'127.0.0.1');await once(server,'listening');
+const origin='http://127.0.0.1:'+server.address().port;
+const f=await fixture(origin);
+server.on('request',f.app);
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+try{
+ const p=await browser.newPage({viewport:{width:390,height:844}});
+ p.setDefaultTimeout(4500);
+ await p.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ const click=name=>p.getByRole('button',{name,exact:true}).click();
+ await p.goto(origin);
+ await p.getByLabel('Email').fill('demo@example.org');
+ await p.getByLabel('Password').fill('example-only');
+ await p.getByLabel('Authenticator code').fill('123456');
+ await click('Sign in');await click('Claim');await click('View');
+ await p.getByText('<b>Example</b> help',{exact:true}).waitFor();
+ assert.equal(await p.locator('#detail b').count(),0);
+ assert.equal(await p.evaluate(()=>document.cookie+localStorage.length+sessionStorage.length),'00');
+ assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await click('Hide details');await click('Close');await p.getByText('Open requests · 0').waitFor();
+ await click('Closed');await click('History');await p.locator('#detail p').last().waitFor();
+ assert.equal(await p.locator('#detail p').count(),3);
+ await click('Sign out');await p.getByText('Signed out on this screen.',{exact:false}).waitFor();
+ assert.equal((await p.context().cookies()).length,0);
+ console.log('PASS private mobile login, message as text, queue, history and logout');
+}finally{await browser.close();server.close();f.app.locals.stop();await f.db.close()}
