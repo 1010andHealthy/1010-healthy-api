@@ -43,9 +43,9 @@ try{
  await import('../server.js');
  if(!server.listening)await once(server,'listening');
  const endpoint='http://127.0.0.1:'+server.address().port+'/api/site-inquiry';
- const preview='https://brandon-mullen-health.sintra.site';
- const post=async(body,origin=preview)=>real(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(origin?{Origin:origin}:{})},body:JSON.stringify(body)});
- for(const Origin of [preview,'https://www.1010andhealthy.com']){
+ const storefront='https://www.1010andhealthy.com';
+ const post=async(body,origin=storefront)=>real(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(origin?{Origin:origin}:{})},body:JSON.stringify(body)});
+ for(const Origin of [storefront]){
    const r=await real(endpoint,{method:'OPTIONS',headers:{Origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
    assert.equal(r.headers.get('access-control-allow-methods'),'POST,OPTIONS');
    assert.equal(r.headers.get('access-control-allow-headers'),'Content-Type');
