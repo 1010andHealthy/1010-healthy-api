@@ -141,7 +141,7 @@ if(live){
  assert.equal(await send(),'held');
  await db.exec('reset role');
  assert.equal((await db.query("select email_marketing_consent from persons where email='declined@example.org'")).rows[0].email_marketing_consent,false);
- console.log('PASS: loopback HTTP, origin checks, preview preflight, resource attribution and existing CRM veto');
+ console.log('PASS: loopback HTTP, origin checks, storefront preflight, resource attribution and existing CRM veto');
 }
 assert.deepEqual(tags,['27822900','24975072','27822899']);assert.equal(created.length,1);
 await db.exec('reset role');
