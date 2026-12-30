@@ -9,3 +9,10 @@ input{display:block;width:100%;margin:.3rem 0 1rem}button{background:#18503c;col
 button:focus-visible,input:focus-visible{outline:3px solid #bb7407;outline-offset:2px}
 button:disabled{opacity:.6;cursor:wait}#logout{margin-left:auto;background:white;color:#18503c}
 #detail p{white-space:pre-wrap}#notice{font-weight:600}time{display:block;color:#46594e;margin-bottom:.5rem}
+
+#follow{border-block:1px solid #c8d5ce;padding:.5rem 0;margin:.75rem 0;color:#46594e;font-size:.94rem}
+#follow button,nav button[aria-pressed=false]{background:white;color:#18503c}
+#follow button[aria-pressed=true]{background:#783711;color:white}
+.late{border-left:.32rem solid #ae521c}
+.age{display:block;margin-bottom:.5rem;color:#46594e}
+.late .age{color:#783711;font-weight:700}
