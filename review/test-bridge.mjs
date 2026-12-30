@@ -9,6 +9,8 @@ const receipts=new Map();
 let count=0,down=false;
 const app=makeBridge(async args=>{
  count++;
+ assert.equal(args.p_form,"contact");
+ assert.equal(args.p_data.topic,args.p_data.message.startsWith("Starting Point")?"start-help":args.p_data.message.startsWith("Shop quiz")?"shop-quiz-help":"general");
  if(down)throw Error();
  if(relay){
   console.log('RECORD '+JSON.stringify(args));
