@@ -29,7 +29,7 @@ export function makeBridge(record){
   try{args=normalize(req.body)}catch{return res.sendStatus(400)}
   // The visitor tapped Ask Brandon. The server creates a neutral work item.
   if(args.p_form!=='contact'){
-   args.p_data.topic='general';
+   args.p_data.topic=args.p_form+'-help';
    args.p_data.message=requests[args.p_form];
    args.p_form='contact';
   }
