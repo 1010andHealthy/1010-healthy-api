@@ -1,3 +1,5 @@
+import {createServer} from 'node:http';
+import {protect} from './access.mjs';
 import {createClient} from '@supabase/supabase-js';
 import {readFileSync} from 'node:fs';
 import pg from 'pg';
@@ -6,8 +8,7 @@ const e=process.env, origin=e.OPERATOR_ORIGIN, base=e.OPERATOR_SUPABASE_URL;
 if(e.RAILWAY_SERVICE_ID!=='6a11bb20-df1f-42c0-a804-2fa09d93fc9a'||e.RAILWAY_PROJECT_ID!=='f2a9e287-7f8b-4b3a-b3fe-8837469589a6'||
    e.RAILWAY_ENVIRONMENT_ID!=='6420405b-e66e-4b3a-a6de-0ac69573e777'||
    e.OPERATOR_ENABLED!=='staging-only'||e.RAILWAY_ENVIRONMENT_NAME!=='staging'||
-   !/^https:\/\/[a-z0-9.-]+$/.test(origin)||new URL(origin).origin!==origin||
-   /(^|\.)(1010andhealthy\.com|sintra\.site)$/.test(new URL(origin).hostname)||
+   origin!=='https://dashboard.1010andhealthy.com'||
    base!=='https://ozonimlfijsloubmmpzv.supabase.co'||
    !e.OPERATOR_PUBLISHABLE_KEY?.startsWith('sb_publishable_')||!e.OPERATOR_DB_PASSWORD||
    e.OPERATOR_DB_HOST!=='db.'+new URL(base).hostname||e.OPERATOR_DB_USER!=='operator_app'||
@@ -37,7 +38,8 @@ try {
 }finally{await probe.query('rollback');probe.release()}
 const settings=await fetch(base+'/auth/v1/settings',{headers:{apikey:e.OPERATOR_PUBLISHABLE_KEY},redirect:'error',signal:AbortSignal.timeout(8000)});
 if(!settings.ok||(await settings.json()).disable_signup!==true)throw Error('Check signup configuration');
-const server=makeApp({origin,issuer:base+'/auth/v1',authClient,store:makeStore(pool)}).listen(Number(e.PORT||3000),'::',async()=>{
+const app=makeApp({origin,issuer:base+'/auth/v1',authClient,store:makeStore(pool)});
+const server=createServer(protect(app,e.ACCESS_AUD,e.ACCESS_OWNER)).listen(Number(e.PORT||3000),'::',async()=>{
  const local='http://127.0.0.1:'+server.address().port;
  const {request}=await import('node:http');
  async function check(path,method,expected){
@@ -48,6 +50,6 @@ const server=makeApp({origin,issuer:base+'/auth/v1',authClient,store:makeStore(p
    req.on('error',reject);req.end(method==='POST'?'{"closed":false}':undefined);
   });
  }
- await check('/','GET',200);await check('/operator/queue','POST',401);
- console.log('operator_ready tls role session_guard signup_closed ui anonymous_denied');
+ await check('/','GET',403);await check('/operator/queue','POST',403);
+ console.log('operator_ready tls role session_guard signup_closed access_enforced anonymous_denied');
 });
