@@ -13,6 +13,7 @@
     "@supabase/supabase-js": "2.121.0",
     "express": "4.22.3",
     "express-rate-limit": "8.7.6",
+    "jose": "6.3.1",
     "pg": "8.23.1"
   },
   "devDependencies": {
