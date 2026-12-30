@@ -1,9 +1,15 @@
 'use strict';
 const el=id=>document.getElementById(id);
 let closed=false,busy=false,idle,version=0;
+function hidePanel(){
+ const panel=el('detail');
+ panel.hidden=true;
+ panel.replaceChildren();
+ el('desk').append(panel);
+}
 function wipe(){
  version++;clearTimeout(idle);el('login').reset();el('login').hidden=false;el('desk').hidden=true;
- el('list').replaceChildren();el('detail').replaceChildren();el('detail').hidden=true;
+ hidePanel();el('list').replaceChildren();
 }
 function lock(){
  wipe();el('notice').textContent='Signed out on this screen. Sign in again to continue.';
@@ -28,7 +34,7 @@ function add(parent,tag,content){
 function date(t){return new Date(t).toLocaleString('en-US',{timeZone:'America/Indiana/Indianapolis',timeZoneName:'short'})}
 async function perform(fn){
  if(busy)return;
- busy=true;el('notice').textContent='';el('detail').replaceChildren();el('detail').hidden=true;
+ busy=true;hidePanel();
  document.querySelectorAll('button').forEach(b=>b.disabled=true);
  try{await fn()}catch(e){
   el('notice').textContent=({denied:'Sign-in or access could not be verified.',changed:'This request changed. Refresh the queue before acting.',
@@ -36,7 +42,7 @@ async function perform(fn){
  }finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
 }
 async function load(showClosed){
- closed=showClosed;
+ hidePanel();closed=showClosed;
  el('list').replaceChildren();
  const rows=await api('queue',{closed});
  el('desk').hidden=false;el('login').hidden=true;
@@ -46,23 +52,35 @@ async function load(showClosed){
    add(card,'h2',row.topic+' · '+(row.mine?'Assigned to you':row.status));
    add(card,'time',date(row.received));
    const id=row.request_id;
-   function button(name,fn){add(card,'button',name).onclick=()=>perform(fn)}
+   function button(name,fn){
+     const trigger=add(card,'button',name);
+     trigger.onclick=()=>perform(()=>fn(trigger));
+   }
+   function showPanel(trigger,title,render){
+     const panel=el('detail');
+     card.append(panel);
+     add(panel,'h3',title);
+     render(panel);
+     add(panel,'button',title==='Activity'?'Hide history':'Hide details').onclick=()=>{
+       hidePanel();trigger.focus();
+     };
+     panel.hidden=false;
+     panel.focus();
+   }
    const actions=closed?['reopen']:row.mine?['view','release','close']:row.status==='new'?['claim']:['recover'];
-   for(const event of actions)button(event==='recover'?'Recover disabled assignment':event[0].toUpperCase()+event.slice(1),async()=>{
+   for(const event of actions)button(event==='recover'?'Recover disabled assignment':event[0].toUpperCase()+event.slice(1),async trigger=>{
      const result=await api('act',{id,event});
      if(event!=='view'){await load(event==='reopen'?false:closed);return}
-     const detail=el('detail');detail.hidden=false;
-     add(detail,'h2','Customer message');
-     for(const key of ['first_name','email','phone','message'])if(result[key])add(detail,'p',result[key]);
-     add(detail,'button','Hide details').onclick=()=>{detail.replaceChildren();detail.hidden=true};
-     detail.focus();
+     showPanel(trigger,['start-help','shop-quiz-help'].includes(result.topic)?'Follow-up request':'Customer message',detail=>{
+       for(const key of ['first_name','email','phone','message'])if(result[key])add(detail,'p',result[key]);
+     });
    });
-   button('History',async()=>{
+   button('History',async trigger=>{
      const history=await api('history',{id});
-     const detail=el('detail');detail.hidden=false;add(detail,'h2','Activity');
+     showPanel(trigger,'Activity',detail=>{
      if(!history.length)add(detail,'p','No activity yet.');
      for(const item of history)add(detail,'p',date(item.at_time)+' · '+item.action+' · '+(item.by_me?'You':'Other operator'));
-     detail.focus();
+     });
    });
  }
 }
