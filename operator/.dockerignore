@@ -4,3 +4,6 @@
 !serve.mjs
 !public
 !public/**
+
+!access.mjs
+!access.test.mjs
