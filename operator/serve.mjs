@@ -51,5 +51,9 @@ const server=createServer(protect(app,e.ACCESS_AUD,e.ACCESS_OWNER)).listen(Numbe
   });
  }
  await check('/','GET',403);await check('/operator/queue','POST',403);
+ const privateHost=e.RAILWAY_PRIVATE_DOMAIN;
+ if(/^([a-z0-9-]+)\.railway\.internal$/.test(privateHost)){
+  console.log('operator_private_endpoint',privateHost+':'+server.address().port);
+ }else console.log('operator_private_endpoint unavailable');
  console.log('operator_ready tls role session_guard signup_closed access_enforced anonymous_denied');
 });
