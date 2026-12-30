@@ -14,7 +14,9 @@ export async function runQuery(db,claims,op,input={}){
   const rows=async(q,params=[])=>(await db.query(q,params)).rows;
   await rows("select set_config('request.jwt.claims',$1,true)",[JSON.stringify({sub,session_id,aal,role})]);
   if(op==='authorize')return (await rows('select inquiry_ops.authorize() ok'))[0].ok;
-  if(op==='queue')return rows('select * from inquiry_ops.queue($1)',[input.closed]);
+  if(op==='queue')return rows(`select q.*, q.status in ('new','working') and q.received < now()-interval '24 hours' as overdue,
+    greatest(0,floor(extract(epoch from now()-q.received)/3600))::int as hours_open
+    from inquiry_ops.queue($1) q order by q.received,q.request_id`,[input.closed]);
   if(op==='history')return rows('select * from inquiry_ops.history($1)',[input.id]);
   if(op==='act')return (await rows('select inquiry_ops.act($1,$2) result',[input.id,input.event]))[0].result;
   deny();
