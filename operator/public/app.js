@@ -1,6 +1,12 @@
 'use strict';
 const el=id=>document.getElementById(id);
 let closed=false,busy=false,idle,version=0;
+let overdueOnly=false;
+function resetFollow(){
+ el('follow').hidden=true;
+ el('overdue').textContent='Overdue';
+ el('overdue').setAttribute('aria-pressed','false');
+}
 function hidePanel(){
  const panel=el('detail');
  panel.hidden=true;
@@ -8,7 +14,7 @@ function hidePanel(){
  el('desk').append(panel);
 }
 function wipe(){
- version++;clearTimeout(idle);el('login').reset();el('login').hidden=false;el('desk').hidden=true;
+ resetFollow();version++;clearTimeout(idle);el('login').reset();el('login').hidden=false;el('desk').hidden=true;
  hidePanel();el('list').replaceChildren();
 }
 function lock(){
@@ -41,16 +47,32 @@ async function perform(fn){
     limited:'Too many attempts. Try again later.',expired:'Sign in again.'})[e.message]||'Could not confirm the result. Check the queue before retrying.';
  }finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
 }
-async function load(showClosed){
+async function load(showClosed,filter=false){
+ resetFollow();overdueOnly=!showClosed&&filter;
  hidePanel();closed=showClosed;
  el('list').replaceChildren();
  const rows=await api('queue',{closed});
  el('desk').hidden=false;el('login').hidden=true;
- el('notice').textContent=(closed?'Closed':'Open')+' requests · '+rows.length;
- for(const row of rows){
+ el('open').setAttribute('aria-pressed',String(!closed&&!overdueOnly));
+ el('closed').setAttribute('aria-pressed',String(closed));
+ const late=rows.filter(r=>r.overdue===true);
+ if(!closed){
+   el('follow').hidden=false;
+   el('overdue').textContent='Overdue · '+late.length;
+   el('overdue').setAttribute('aria-pressed',String(overdueOnly));
+ }
+ const visible=overdueOnly?late:rows;
+ el('notice').textContent=(closed?'Closed':overdueOnly?'Overdue':'Open')+' requests · '+visible.length;
+ if(!visible.length)add(el('list'),'p',closed?'No closed requests.':overdueOnly?'No overdue requests.':'No open requests.');
+ for(const row of visible){
    const card=add(el('list'),'article','');
    add(card,'h2',row.topic+' · '+(row.mine?'Assigned to you':row.status));
    add(card,'time',date(row.received));
+   if(!closed&&Number.isInteger(row.hours_open)){
+     const h=row.hours_open;
+     if(row.overdue)card.classList.add('late');
+     add(card,'span',(row.overdue?'Overdue · ':'')+'Open for '+(h===0?'less than an hour':h===1?'1 hour':h+' hours')).className='age';
+   }
    const id=row.request_id;
    function button(name,fn){
      const trigger=add(card,'button',name);
@@ -70,7 +92,7 @@ async function load(showClosed){
    const actions=closed?['reopen']:row.mine?['view','release','close']:row.status==='new'?['claim']:['recover'];
    for(const event of actions)button(event==='recover'?'Recover disabled assignment':event[0].toUpperCase()+event.slice(1),async trigger=>{
      const result=await api('act',{id,event});
-     if(event!=='view'){await load(event==='reopen'?false:closed);return}
+     if(event!=='view'){await load(false,overdueOnly);return}
      showPanel(trigger,['start-help','shop-quiz-help'].includes(result.topic)?'Follow-up request':'Customer message',detail=>{
        for(const key of ['first_name','email','phone','message'])if(result[key])add(detail,'p',result[key]);
      });
@@ -92,6 +114,7 @@ el('login').onsubmit=e=>{
  });
 };
 el('open').onclick=()=>perform(()=>load(false));
+el('overdue').onclick=()=>perform(()=>load(false,!overdueOnly));
 el('closed').onclick=()=>perform(()=>load(true));
 el('logout').onclick=()=>perform(async()=>{
  wipe();
